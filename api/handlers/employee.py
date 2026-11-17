@@ -209,6 +209,18 @@ class HandleEmployeeRequest:
                 status_code=404
             )
         )
+
+    async def bulk_delete(self, shop_id: str, ids: List[str]):
+        res = await EmployeeService(session=self.session).bulk_delete(shop_id=shop_id, ids=ids)
+        await self.session.commit()
+        return SuccessResponseTypDict(
+            detail=BaseResponseTypDict(
+                msg=f"Bulk delete completed. {res.get('deleted_count', 0)} deleted, {res.get('failed_count', 0)} failed.",
+                status_code=200,
+                success=True
+            ),
+            data=res
+        )
     
     async def get_all(self,data:GetAllEmployeesSchema):
         res=await EmployeeService(session=self.session).get(data=data)

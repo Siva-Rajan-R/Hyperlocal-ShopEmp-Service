@@ -84,6 +84,10 @@ async def verify_token(session:PG_ASYNC_SESSION,data:VerifyEmployeeTokenSchema):
 async def resend_verify_token(session:PG_ASYNC_SESSION,data:SendVerifyEmployeeSchema):
     return await HandleEmployeeRequest(session=session).send_verify(data=data)
 
+from pydantic import BaseModel
+class BulkDeleteEmployeeSchema(BaseModel):
+    ids: List[str]
+
 @router.delete('/{shop_id}/{id}')
 async def delete(
     id: str,
@@ -93,6 +97,34 @@ async def delete(
 ):
     data = DeleteEmployeeSchema(id=id, shop_id=shop_id)
     return await HandleEmployeeRequest(session=session).delete(data=data)
+
+@router.post('/{shop_id}/bulk-delete')
+async def bulk_delete_employees(
+    shop_id: str,
+    data: BulkDeleteEmployeeSchema,
+    session: PG_ASYNC_SESSION,
+    auth_data: Annotated[dict, Depends(require_permission("delete_employee"))]
+):
+    return await HandleEmployeeRequest(session=session).bulk_delete(shop_id=shop_id, ids=data.ids)
+
+@router.delete('/{shop_id}/bulk')
+async def bulk_delete_employees_delete(
+    shop_id: str,
+    data: BulkDeleteEmployeeSchema,
+    session: PG_ASYNC_SESSION,
+    auth_data: Annotated[dict, Depends(require_permission("delete_employee"))]
+):
+    return await HandleEmployeeRequest(session=session).bulk_delete(shop_id=shop_id, ids=data.ids)
+
+@router.post('/bulk-delete')
+async def bulk_delete_employees_generic(
+    data: BulkDeleteEmployeeSchema,
+    session: PG_ASYNC_SESSION,
+    auth_data: Annotated[dict, Depends(require_permission("delete_employee"))],
+    shop_id: Optional[str] = None
+):
+    target_shop = shop_id or auth_data.get("shop_id") or "TEST-SHOP"
+    return await HandleEmployeeRequest(session=session).bulk_delete(shop_id=target_shop, ids=data.ids)
 
 # Read methods
 @router.get('/modules/allowed')

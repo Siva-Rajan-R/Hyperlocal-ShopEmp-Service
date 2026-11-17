@@ -327,6 +327,46 @@ class EmployeeService(BaseServiceModel):
             ic(f"Failed to send employee deletion log: {log_err}")
 
         return res or mongo_doc or {"id": data.id, "shop_id": data.shop_id, "name": employee_name}
+
+    async def bulk_delete(self, shop_id: str, ids: List[str]) -> dict:
+        deleted_count = 0
+        failed_count = 0
+        deleted_ids = []
+        failed_items = []
+        
+        for emp_id in ids:
+            try:
+                del_schema = DeleteEmployeeSchema(id=emp_id, shop_id=shop_id)
+                res = await self.delete(data=del_schema)
+                if res:
+                    deleted_count += 1
+                    deleted_ids.append(emp_id)
+                else:
+                    failed_count += 1
+                    failed_items.append({"id": emp_id, "name": emp_id, "reason": "Employee not found"})
+            except Exception as e:
+                failed_count += 1
+                failed_items.append({"id": emp_id, "name": emp_id, "reason": str(e)})
+
+        try:
+            await _send_activity_log(
+                shop_id=shop_id,
+                action="BULK_DELETED",
+                entity_id="bulk",
+                entity_name="Employees",
+                description=f"Bulk deleted {deleted_count} employee(s)",
+                changes=[]
+            )
+        except Exception:
+            pass
+
+        return {
+            "total": len(ids),
+            "deleted_count": deleted_count,
+            "failed_count": failed_count,
+            "deleted_ids": deleted_ids,
+            "failed_items": failed_items
+        }
     
 
     async def get(self,data:GetAllEmployeesSchema)-> dict:

@@ -1,4 +1,5 @@
 import os
+import asyncio
 import smtplib
 import logging
 from email.mime.text import MIMEText
@@ -36,31 +37,34 @@ You have been invited to join the shop. Please click the link below to accept th
 If you did not request this, please ignore this email.
 """
 
-    if SETTINGS.ENVIRONMENT.value == EnvironmentEnum.DEVELOPMENT.value or not SMTP_USER:
-        ic("--- [DEV MODE] Sending Verification Email ---")
+    if not SMTP_USER or not SMTP_PASS:
+        ic("--- [DEV MODE / NO SMTP] Sending Verification Email ---")
         ic(f"To: {email}")
         ic(f"Subject: {subject}")
         ic(f"Link: {verification_link}")
-        ic("--------------------------------------------")
+        ic("-----------------------------------------------------")
         return True
 
-    try:
-        msg = MIMEMultipart()
-        msg['From'] = SMTP_USER
-        msg['To'] = email
-        msg['Subject'] = subject
-        msg.attach(MIMEText(body, 'plain'))
-        
-        server = smtplib.SMTP(SMTP_HOST, SMTP_PORT)
-        server.starttls()
-        server.login(SMTP_USER, SMTP_PASS)
-        server.send_message(msg)
-        server.quit()
-        ic(f"Verification email sent to {email} successfully.")
-        return True
-    except Exception as e:
-        ic(f"Failed to send email to {email}: {e}")
-        return False
+    def _send():
+        try:
+            msg = MIMEMultipart()
+            msg['From'] = SMTP_USER
+            msg['To'] = email
+            msg['Subject'] = subject
+            msg.attach(MIMEText(body, 'plain'))
+            
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.send_message(msg)
+            ic(f"Verification email sent to {email} successfully.")
+            return True
+        except Exception as e:
+            ic(f"Failed to send email to {email}: {e}")
+            logger.error(f"Failed to send email to {email}: {e}")
+            return False
+
+    return await asyncio.to_thread(_send)
 
 
 async def send_employee_credentials_email(
@@ -165,8 +169,8 @@ Best regards,
 </html>
 """
 
-    if SETTINGS.ENVIRONMENT.value == EnvironmentEnum.DEVELOPMENT.value or not SMTP_USER:
-        ic("--- [DEV MODE] Sending Employee Credentials Email ---")
+    if not SMTP_USER or not SMTP_PASS:
+        ic("--- [DEV MODE / NO SMTP] Sending Employee Credentials Email ---")
         ic(f"To: {email}")
         ic(f"Subject: {subject}")
         ic(f"Shop: {shop_name}")
@@ -176,24 +180,27 @@ Best regards,
         ic("-----------------------------------------------------")
         return True
 
-    try:
-        msg = MIMEMultipart("alternative")
-        msg['From'] = SMTP_USER
-        msg['To'] = email
-        msg['Subject'] = subject
-        msg.attach(MIMEText(plain_body, 'plain'))
-        msg.attach(MIMEText(html_body, 'html'))
-        
-        server = smtplib.SMTP(SMTP_HOST, SMTP_PORT)
-        server.starttls()
-        server.login(SMTP_USER, SMTP_PASS)
-        server.send_message(msg)
-        server.quit()
-        ic(f"Employee credentials email sent to {email} successfully.")
-        return True
-    except Exception as e:
-        ic(f"Failed to send credentials email to {email}: {e}")
-        return False
+    def _send():
+        try:
+            msg = MIMEMultipart("alternative")
+            msg['From'] = SMTP_USER
+            msg['To'] = email
+            msg['Subject'] = subject
+            msg.attach(MIMEText(plain_body, 'plain'))
+            msg.attach(MIMEText(html_body, 'html'))
+            
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.send_message(msg)
+            ic(f"Employee credentials email sent to {email} successfully.")
+            return True
+        except Exception as e:
+            ic(f"Failed to send credentials email to {email}: {e}")
+            logger.error(f"Failed to send credentials email to {email}: {e}")
+            return False
+
+    return await asyncio.to_thread(_send)
 
 
 async def send_subscription_invoice_email(
@@ -385,8 +392,8 @@ InventQ & RetailerPro Team
 </html>
 """
 
-    if SETTINGS.ENVIRONMENT.value == EnvironmentEnum.DEVELOPMENT.value or not SMTP_USER:
-        ic("--- [DEV MODE] Sending Subscription Invoice Email ---")
+    if not SMTP_USER or not SMTP_PASS:
+        ic("--- [DEV MODE / NO SMTP] Sending Subscription Invoice Email ---")
         ic(f"To: {email}")
         ic(f"Subject: {subject}")
         ic(f"Shop: {shop_name}")
@@ -396,22 +403,179 @@ InventQ & RetailerPro Team
         ic("-----------------------------------------------------")
         return True
 
-    try:
-        msg = MIMEMultipart("alternative")
-        msg['From'] = SMTP_USER
-        msg['To'] = email
-        msg['Subject'] = subject
-        msg.attach(MIMEText(plain_body, 'plain'))
-        msg.attach(MIMEText(html_body, 'html'))
+    def _send():
+        try:
+            msg = MIMEMultipart("alternative")
+            msg['From'] = SMTP_USER
+            msg['To'] = email
+            msg['Subject'] = subject
+            msg.attach(MIMEText(plain_body, 'plain'))
+            msg.attach(MIMEText(html_body, 'html'))
 
-        server = smtplib.SMTP(SMTP_HOST, SMTP_PORT)
-        server.starttls()
-        server.login(SMTP_USER, SMTP_PASS)
-        server.send_message(msg)
-        server.quit()
-        ic(f"Subscription invoice email sent to {email} successfully.")
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.send_message(msg)
+            ic(f"Subscription invoice email sent to {email} successfully.")
+            return True
+        except Exception as e:
+            ic(f"Failed to send subscription invoice email to {email}: {e}")
+            logger.error(f"Failed to send subscription invoice email to {email}: {e}")
+            return False
+
+    return await asyncio.to_thread(_send)
+
+
+async def send_shop_deletion_otp_email(
+    email: str,
+    shop_name: str,
+    otp: str,
+    user_name: str = "Store Owner",
+    shop_id: str = ""
+) -> bool:
+    subject = f"URGENT: Shop Deletion Verification Code for {shop_name} — InventQ Security"
+
+    plain_body = f"""Hello {user_name},
+
+A request has been initiated to permanently delete your shop: {shop_name} (ID: {shop_id or 'N/A'}).
+
+Your one-time verification code is: {otp}
+
+CRITICAL SECURITY NOTICE:
+--------------------------------------------------
+- This code will expire in 10 minutes.
+- Confirming deletion will immediately unpublish your digital store, disconnect Point of Sale terminals, and cancel active subscription plans.
+- Pursuant to Rule 3(1)(h) of the Information Technology Rules, 2021 and the Digital Personal Data Protection (DPDP) Act, 2023, your store logs and commercial GST records will enter a 180-day statutory preservation escrow before permanent cryptographic erasure.
+- If you DID NOT request this deletion, DO NOT share this code with anyone. Log into your account immediately, change your password, and report this to support@inventq.in.
+--------------------------------------------------
+
+Best regards,
+InventQ Security & Merchant Protection Team
+https://inventq.in
+"""
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Security Alert: Shop Deletion OTP</title>
+  <style>
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      margin: 0; padding: 0; background-color: #f8fafc; color: #1e293b;
+    }}
+    .wrapper {{
+      max-width: 580px; margin: 30px auto; background: #ffffff;
+      border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+    }}
+    .header {{
+      background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+      padding: 28px 32px; color: #ffffff; text-align: center;
+    }}
+    .header h1 {{ margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }}
+    .header p {{ margin: 6px 0 0; font-size: 13px; opacity: 0.9; }}
+    .content {{ padding: 32px; }}
+    .alert-box {{
+      background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px;
+      padding: 16px; margin-bottom: 24px; color: #991b1b; font-size: 13px; line-height: 1.5;
+    }}
+    .otp-card {{
+      background: #f1f5f9; border: 2px dashed #cbd5e1; border-radius: 14px;
+      padding: 24px; text-align: center; margin: 24px 0;
+    }}
+    .otp-label {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #64748b; }}
+    .otp-code {{
+      font-size: 38px; font-weight: 900; letter-spacing: 0.3em;
+      color: #0f172a; margin: 10px 0; font-family: 'Courier New', monospace;
+    }}
+    .otp-timer {{ font-size: 12px; color: #dc2626; font-weight: 600; }}
+    .policy-box {{
+      background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px;
+      padding: 18px; margin-top: 24px; font-size: 12px; line-height: 1.6; color: #475569;
+    }}
+    .policy-title {{ font-weight: 700; color: #1e293b; margin-bottom: 6px; font-size: 12.5px; }}
+    .footer {{
+      padding: 20px 32px; background: #f8fafc; border-top: 1px solid #e2e8f0;
+      text-align: center; font-size: 11px; color: #94a3b8;
+    }}
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <div class="header">
+      <h1>&#9888; Security Alert: Shop Deletion Request</h1>
+      <p>InventQ Identity &amp; Store Protection</p>
+    </div>
+
+    <div class="content">
+      <p style="font-size: 14px; margin-top: 0;">Hello <strong>{user_name}</strong>,</p>
+      
+      <p style="font-size: 13.5px; line-height: 1.5; color: #334155;">
+        A request was submitted to permanently delete the shop <strong>{shop_name}</strong>{f' (ID: {shop_id})' if shop_id else ''}. To authorize this action, please enter the one-time verification code below into your merchant console:
+      </p>
+
+      <div class="otp-card">
+        <div class="otp-label">One-Time Deletion Verification Code</div>
+        <div class="otp-code">{otp}</div>
+        <div class="otp-timer">&#9200; Valid for 10 minutes only</div>
+      </div>
+
+      <div class="alert-box">
+        <strong>Consequences of Shop Deletion:</strong><br>
+        &bull; Your digital store and catalog will be immediately unpublished from the marketplace.<br>
+        &bull; Active subscriptions and auto-renewals will be cancelled.<br>
+        &bull; Staff logins and employee access will be revoked immediately.
+      </div>
+
+      <div class="policy-box">
+        <div class="policy-title">Statutory Compliance (IT Rules 2021 &amp; DPDP Act 2023)</div>
+        Upon verification, your shop will undergo a <strong>Soft Deletion</strong>. In accordance with Rule 3(1)(h) of the Information Technology Rules, 2021 and Section 36 of the CGST Act 2017, audit logs, authentication records, and mandatory tax invoices are preserved in secure escrow for a 180-day statutory retention window before final cryptographic purge.
+      </div>
+
+      <p style="font-size: 12.5px; color: #64748b; margin-top: 24px; line-height: 1.5;">
+        <strong>Did not request this?</strong> If you did not initiate this deletion request, your credentials may be compromised. Please change your password immediately and contact <a href="mailto:support@inventq.in" style="color: #2563eb;">support@inventq.in</a>.
+      </p>
+    </div>
+
+    <div class="footer">
+      This is an automated security transmission sent to {email}.<br>
+      InventQ Platform &bull; Antaris Software Solutions &bull; India
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+    if not SMTP_USER or not SMTP_PASS:
+        ic("--- [DEV MODE / NO SMTP CONFIGURED] Sending Shop Deletion OTP Email ---")
+        ic(f"To: {email}")
+        ic(f"Shop: {shop_name}")
+        ic(f"OTP: {otp}")
+        ic("--------------------------------------------------")
         return True
-    except Exception as e:
-        ic(f"Failed to send subscription invoice email to {email}: {e}")
-        return False
+
+    def _send():
+        try:
+            msg = MIMEMultipart("alternative")
+            msg['From'] = SMTP_USER
+            msg['To'] = email
+            msg['Subject'] = subject
+            msg.attach(MIMEText(plain_body, 'plain'))
+            msg.attach(MIMEText(html_body, 'html'))
+
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.send_message(msg)
+            ic(f"Shop deletion OTP email dispatched to {email} successfully.")
+            return True
+        except Exception as e:
+            ic(f"Failed to dispatch shop deletion OTP email to {email}: {e}")
+            logger.error(f"Failed to dispatch shop deletion OTP email to {email}: {e}")
+            return False
+
+    return await asyncio.to_thread(_send)
+
 

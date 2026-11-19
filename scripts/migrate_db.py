@@ -41,6 +41,8 @@ migration_queries = [
     "ALTER TABLE shops ADD COLUMN IF NOT EXISTS additional_infos JSONB;",
     "ALTER TABLE shops ADD COLUMN IF NOT EXISTS description VARCHAR;",
     "ALTER TABLE shops ADD COLUMN IF NOT EXISTS tagline VARCHAR;",
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN DEFAULT FALSE;",
+    "ALTER TABLE shops ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITH TIME ZONE;",
     
     # shop_announcements table columns
     "ALTER TABLE shop_announcements ADD COLUMN IF NOT EXISTS call_to_action VARCHAR;",

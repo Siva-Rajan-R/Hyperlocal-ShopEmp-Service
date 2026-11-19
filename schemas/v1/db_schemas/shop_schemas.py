@@ -41,3 +41,4 @@ class UpdateShopDbSchema(BaseModel):
 class DeleteShopDbSchema(BaseModel):
     shop_id:str
     user_id:str
+    reason:Optional[str]=None

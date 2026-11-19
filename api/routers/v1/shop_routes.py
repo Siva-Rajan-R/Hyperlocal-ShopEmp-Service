@@ -5,7 +5,8 @@ from ...handlers.shop import (
     GetAllShopsSchema,GetShopByUserIdSchema,GetShopByIdSchema,
     CreateOperatingHoursSchema, UpdateOperatingHoursSchema,
     CreateDeliverySchema, UpdateDeliverySchema,
-    CreateAnnouncementSchema, UpdateAnnouncementSchema, ShopFollowerSchema, GetBulkShopsByIdSchema, GetGeofencedShopsSchema
+    CreateAnnouncementSchema, UpdateAnnouncementSchema, ShopFollowerSchema, GetBulkShopsByIdSchema, GetGeofencedShopsSchema,
+    RequestShopDeletionSchema, ConfirmShopDeletionSchema
 )
 from core.permissions.role_checker import require_permission
 from typing import Annotated,List,Literal
@@ -64,14 +65,60 @@ async def update(
 ):
     return await HandleShopRequest(session=session).update(data=data,user_id=auth_data["user_id"])
 
+@router.post('/{shop_id}/delete-request')
+@router.post('/{shop_id}/request-deletion')
+async def request_deletion(
+    shop_id: str,
+    session: PG_ASYNC_SESSION,
+    request: Request,
+    auth_data: Annotated[dict, Depends(require_permission("delete_shop"))]
+):
+    import json
+    user_email = None
+    x_user_infos = request.headers.get("x-user-infos") or request.headers.get("X-User-Infos")
+    if x_user_infos:
+        try:
+            user_data = json.loads(x_user_infos)
+            user_email = user_data.get("email") or user_data.get("user_email")
+        except Exception:
+            pass
+    return await HandleShopRequest(session=session).request_deletion(
+        shop_id=shop_id,
+        user_id=auth_data["user_id"],
+        user_email=user_email
+    )
+
+@router.post('/{shop_id}/confirm-deletion')
+async def confirm_deletion(
+    shop_id: str,
+    data: ConfirmShopDeletionSchema,
+    session: PG_ASYNC_SESSION,
+    auth_data: Annotated[dict, Depends(require_permission("delete_shop"))]
+):
+    return await HandleShopRequest(session=session).confirm_deletion(
+        shop_id=shop_id,
+        user_id=auth_data["user_id"],
+        otp=data.otp,
+        reason=data.reason
+    )
+
 @router.delete('/{shop_id}')
 async def delete(
     shop_id: str,
     session: PG_ASYNC_SESSION,
-    auth_data: Annotated[dict, Depends(require_permission("delete_shop"))]
+    auth_data: Annotated[dict, Depends(require_permission("delete_shop"))],
+    otp: Optional[str] = Query(default=None),
+    reason: Optional[str] = Query(default=None)
 ):
-    data = DeleteShopSchema(shop_id=shop_id)
-    return await HandleShopRequest(session=session).delete(data=data,user_id=auth_data["user_id"])
+    if otp:
+        return await HandleShopRequest(session=session).confirm_deletion(
+            shop_id=shop_id,
+            user_id=auth_data["user_id"],
+            otp=otp,
+            reason=reason
+        )
+    data = DeleteShopSchema(shop_id=shop_id, otp=otp, reason=reason)
+    return await HandleShopRequest(session=session).delete(data=data, user_id=auth_data["user_id"])
 
 
 @router.post('/{shop_id}/complete-initial-stock-import')
@@ -340,3 +387,22 @@ async def get_user_followed_shops(
     session: PG_ASYNC_SESSION
 ):
     return await HandleShopRequest(session=session).get_user_followed_shops(user_id=user_id)
+
+
+# --- Maintenance & Automated Retention Purge ---
+@router.post('/maintenance/purge-expired')
+async def trigger_purge_expired_shops(
+    retention_days: int = Query(180, description="Minimum days since soft deletion to qualify for hard purge")
+):
+    """
+    Triggers hard-purge of shops that have been soft-deleted for >= retention_days.
+    Permanently deletes all products, inventory, orders, customers, suppliers, analytics, and images.
+    """
+    from infras.primary_db.services.shop_purge_service import ShopPurgeService
+    purge_svc = ShopPurgeService()
+    result = await purge_svc.run_expired_purge_job(retention_days=retention_days)
+    return {
+        "status": "success",
+        "message": f"Purge executed for soft-deleted shops older than {retention_days} days.",
+        "data": result
+    }

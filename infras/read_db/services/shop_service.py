@@ -28,29 +28,34 @@ class ReadDbShopService(BaseReadDbModel):
 
     async def get(self, query: str, limit: Optional[int] = None, offset: Optional[int] = None, visible_online: Optional[bool] = None):
         query = query.strip()
-        queries = {
-            "$or": [
-                {'id': {'$regex': query, '$options': 'i'}},
-                {'name': {'$regex': query, '$options': 'i'}},
-                {'description': {'$regex': query, '$options': 'i'}},
-                {'tagline': {'$regex': query, '$options': 'i'}},
-                {'categories': {'$regex': query, '$options': 'i'}},
-            ]
-        }
+        or_clauses = [
+            {'id': {'$regex': query, '$options': 'i'}},
+            {'name': {'$regex': query, '$options': 'i'}},
+            {'description': {'$regex': query, '$options': 'i'}},
+            {'tagline': {'$regex': query, '$options': 'i'}},
+            {'categories': {'$regex': query, '$options': 'i'}},
+        ]
+        and_clauses = [
+            {"$or": or_clauses},
+            {"is_deleted": {"$ne": True}}
+        ]
         if visible_online is not None:
-            queries = {
-                "$and": [
-                    queries,
-                    {"visible_online": visible_online}
-                ]
-            }
+            and_clauses.append({"visible_online": visible_online})
+
+        queries = {"$and": and_clauses}
         return await self.base_Repo_obj.get(queries=queries, offset=offset, limit=limit)
 
     async def getby_queries(self, queries: dict, limit: Optional[int] = None, offset: Optional[int] = None):
-        return await self.base_Repo_obj.get(queries=queries, limit=limit, offset=offset)
+        q = dict(queries)
+        if "is_deleted" not in q:
+            q["is_deleted"] = {"$ne": True}
+        return await self.base_Repo_obj.get(queries=q, limit=limit, offset=offset)
 
     async def get_one(self, queries: dict):
-        return await self.base_Repo_obj.get_one(queries=queries)
+        q = dict(queries)
+        if "is_deleted" not in q:
+            q["is_deleted"] = {"$ne": True}
+        return await self.base_Repo_obj.get_one(queries=q)
 
     # --- Operating Hours Sub-resources ---
     async def set_operating_hours(self, shop_id: str, hours_list: list):

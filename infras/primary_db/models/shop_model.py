@@ -19,6 +19,8 @@ class Shops(BASE):
     logo_url=Column(String,nullable=True)
     additional_infos=Column(JSONB,nullable=True)
     visible_online=Column(Boolean,nullable=False)
+    is_deleted=Column(Boolean,nullable=False,default=False,server_default="false")
+    deleted_at=Column(TIMESTAMP(timezone=True),nullable=True)
     created_at=Column(TIMESTAMP(timezone=True),nullable=False,server_default=func.now())
     updated_at=Column(TIMESTAMP(timezone=True),nullable=False,server_default=func.now(),onupdate=func.now())
 

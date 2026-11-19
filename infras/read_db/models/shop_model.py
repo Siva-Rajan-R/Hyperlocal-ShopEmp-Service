@@ -17,6 +17,8 @@ class ReadDbShopCreateModel(BaseModel):
     additional_infos: Optional[Dict[str, Any]] = {}  # mapped from additional_infos
     return_policy: Optional[Dict[str, Any]] = None
     visible_online: bool = False
+    is_deleted: bool = False
+    deleted_at: Optional[str] = None
     visibility_only: bool = False
     is_ordering_enabled: bool = True
     vacation_mode: Optional[bool] = False
@@ -37,6 +39,8 @@ class ReadDbShopUpdateModel(BaseModel):
     additional_infos: Optional[Dict[str, Any]] = None
     return_policy: Optional[Dict[str, Any]] = None
     visible_online: Optional[bool] = None
+    is_deleted: Optional[bool] = None
+    deleted_at: Optional[str] = None
     visibility_only: Optional[bool] = None
     is_ordering_enabled: Optional[bool] = None
     vacation_mode: Optional[bool] = None

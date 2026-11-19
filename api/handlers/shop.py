@@ -2,7 +2,11 @@ from infras.primary_db.repos.shop_repo import ShopRepo
 from sqlalchemy import select,update,delete,or_,and_,func,String
 from infras.primary_db.services.shop_service import ShopService
 from schemas.v1.db_schemas.shop_schemas import CreateShopDbSchema,UpdateShopDbSchema
-from schemas.v1.request_schemas.shop_schemas import CreateShopSchema,UpdateShopSchema,DeleteShopSchema,GetAllShopsSchema,GetShopByUserIdSchema,GetShopByIdSchema,ShopFollowerSchema,GetBulkShopsByIdSchema,GetGeofencedShopsSchema
+from schemas.v1.request_schemas.shop_schemas import (
+    CreateShopSchema,UpdateShopSchema,DeleteShopSchema,GetAllShopsSchema,GetShopByUserIdSchema,
+    GetShopByIdSchema,ShopFollowerSchema,GetBulkShopsByIdSchema,GetGeofencedShopsSchema,
+    RequestShopDeletionSchema, ConfirmShopDeletionSchema
+)
 from schemas.v1.request_schemas.operating_hours_schemas import CreateOperatingHoursSchema, UpdateOperatingHoursSchema
 from schemas.v1.request_schemas.delivery_schemas import CreateDeliverySchema, UpdateDeliverySchema
 from schemas.v1.request_schemas.announcement_schemas import CreateAnnouncementSchema, UpdateAnnouncementSchema
@@ -86,6 +90,37 @@ class HandleShopRequest:
                 success=False,
                 status_code=404
             )
+        )
+
+    async def request_deletion(self, shop_id: str, user_id: str, user_email: Optional[str] = None):
+        res = await ShopService(session=self.session).request_deletion(
+            shop_id=shop_id,
+            user_id=user_id,
+            user_email=user_email
+        )
+        return SuccessResponseTypDict(
+            detail=BaseResponseTypDict(
+                msg=res.get("msg", "OTP sent"),
+                success=True,
+                status_code=200
+            ),
+            data=res
+        )
+
+    async def confirm_deletion(self, shop_id: str, user_id: str, otp: str, reason: Optional[str] = None):
+        res = await ShopService(session=self.session).confirm_deletion(
+            shop_id=shop_id,
+            user_id=user_id,
+            otp=otp,
+            reason=reason
+        )
+        return SuccessResponseTypDict(
+            detail=BaseResponseTypDict(
+                msg=res.get("msg", "Shop soft-deleted successfully"),
+                success=True,
+                status_code=200
+            ),
+            data=res
         )
     
     async def complete_initial_stock_import(self, shop_id: str):

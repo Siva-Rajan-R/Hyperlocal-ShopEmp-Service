@@ -5,7 +5,11 @@ from sqlalchemy import select, desc,update,delete,or_,and_,func,String
 import math
 from infras.primary_db.services.employee_service import EmployeeService
 from schemas.v1.db_schemas.shop_schemas import CreateShopDbSchema,UpdateShopDbSchema,DeleteShopDbSchema
-from schemas.v1.request_schemas.shop_schemas import CreateShopSchema,UpdateShopSchema,GetAllShopsSchema,GetShopByIdSchema,DeleteShopSchema,GetShopByUserIdSchema,VerifyShoSchema,ShopFollowerSchema,GetBulkShopsByIdSchema,GetGeofencedShopsSchema
+from schemas.v1.request_schemas.shop_schemas import (
+    CreateShopSchema,UpdateShopSchema,GetAllShopsSchema,GetShopByIdSchema,DeleteShopSchema,
+    GetShopByUserIdSchema,VerifyShoSchema,ShopFollowerSchema,GetBulkShopsByIdSchema,GetGeofencedShopsSchema,
+    RequestShopDeletionSchema, ConfirmShopDeletionSchema
+)
 from schemas.v1.request_schemas.operating_hours_schemas import CreateOperatingHoursSchema, UpdateOperatingHoursSchema
 from schemas.v1.request_schemas.delivery_schemas import CreateDeliverySchema, UpdateDeliverySchema
 from schemas.v1.request_schemas.announcement_schemas import CreateAnnouncementSchema, UpdateAnnouncementSchema
@@ -21,10 +25,28 @@ from typing import Any, Dict, Optional, List
 from hyperlocal_platform.core.decorators.db_session_handler_dec import start_db_transaction
 from icecream import ic
 
+
+def mask_email(email: str) -> str:
+    if not email or "@" not in email:
+        return email or ""
+    parts = email.split("@", 1)
+    user = parts[0]
+    domain = parts[1]
+    if len(user) <= 2:
+        masked_user = user[0] + "*"
+    else:
+        masked_user = user[0] + "*" * (len(user) - 2) + user[-1]
+    return f"{masked_user}@{domain}"
+
+
 class ShopService(BaseServiceModel):
     def __init__(self, session:AsyncSession):
         super().__init__(session)
         self.shop_repo_obj=ShopRepo(session=session)
+
+    @staticmethod
+    def mask_email(email: str) -> str:
+        return mask_email(email)
 
     @staticmethod
     def _make_serializable(item):
@@ -576,33 +598,152 @@ class ShopService(BaseServiceModel):
             return full_shop if full_shop else res_dict
         return res
 
-    
-    async def delete(self,data:DeleteShopSchema, user_id:str)-> dict | None:
-        data_todel=DeleteShopDbSchema(
-            **data.model_dump(mode="json"),
-            user_id=user_id
-        )
-        res=await self.shop_repo_obj.delete(data=data_todel)
-        if res:
+    async def request_deletion(self, shop_id: str, user_id: str, user_email: Optional[str] = None) -> dict:
+        # 1. Fetch shop by ID and verify existence
+        shop = await self.shop_repo_obj.getby_id(GetShopByIdSchema(shop_id=shop_id))
+        if not shop:
+            raise HTTPException(status_code=404, detail="Shop not found or already deleted")
+        
+        # 2. Check ownership
+        if shop.get("user_id") != user_id:
+            raise HTTPException(status_code=403, detail="Only the registered shop owner can initiate shop deletion.")
+
+        shop_name = shop.get("name") or "Your Shop"
+
+        # 3. Resolve owner's email address
+        recipient_email = user_email
+        owner_name = "Store Owner"
+
+        if not recipient_email:
             try:
-                from infras.read_db.services.shop_service import ReadDbShopService
-                await ReadDbShopService(conditions={"id": data.shop_id}).delete()
+                from integrations.auth_service import get_user_by_id
+                auth_user = await get_user_by_id(user_id)
+                if auth_user:
+                    recipient_email = auth_user.get("email")
+                    owner_name = auth_user.get("name") or auth_user.get("username") or owner_name
+            except Exception as e:
+                ic(f"Auth service email lookup failed: {e}")
+
+        if not recipient_email:
+            # Fallback to shop contact email
+            b_infos = shop.get("business_infos") or {}
+            if isinstance(b_infos, dict) and b_infos.get("email"):
+                recipient_email = b_infos.get("email")
+            
+            if not recipient_email:
+                add_infos = shop.get("additional_infos") or {}
+                if isinstance(add_infos, dict):
+                    emails = add_infos.get("emails", [])
+                    if emails and len(emails) > 0:
+                        recipient_email = emails[0]
+
+        if not recipient_email:
+            raise HTTPException(
+                status_code=400,
+                detail="No registered email address found for this shop owner to send the verification code. Please update your shop email in Settings first."
+            )
+
+        # 4. Generate 6-digit OTP
+        from core.utils.otp_manager import generate_deletion_otp, store_deletion_otp
+        otp = generate_deletion_otp()
+
+        # 5. Store in Redis/fallback with 10-minute expiry
+        await store_deletion_otp(shop_id=shop_id, otp=otp, email=recipient_email, expiry_seconds=600)
+
+        # 6. Dispatch email via send_shop_deletion_otp_email
+        from core.utils.email_sender import send_shop_deletion_otp_email
+        sent = await send_shop_deletion_otp_email(
+            email=recipient_email,
+            shop_name=shop_name,
+            otp=otp,
+            user_name=owner_name,
+            shop_id=shop_id
+        )
+
+        masked = mask_email(recipient_email)
+        if not sent:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to dispatch verification code to {masked}. Please check email/SMTP configuration."
+            )
+
+        return {
+            "success": True,
+            "msg": f"Verification code sent to {masked}. Code is valid for 10 minutes.",
+            "shop_id": shop_id,
+            "masked_email": masked,
+            "expires_in_seconds": 600
+        }
+
+    async def confirm_deletion(self, shop_id: str, user_id: str, otp: str, reason: Optional[str] = None) -> dict:
+        # 1. Verify OTP
+        from core.utils.otp_manager import verify_deletion_otp
+        is_valid, msg = await verify_deletion_otp(shop_id=shop_id, submitted_otp=otp)
+        if not is_valid:
+            raise HTTPException(status_code=400, detail=msg)
+
+        # 2. Perform soft delete (pass otp=None since it was already verified and consumed above)
+        del_data = DeleteShopSchema(shop_id=shop_id, otp=None, reason=reason)
+        res = await self.delete(data=del_data, user_id=user_id)
+        if not res:
+            raise HTTPException(status_code=404, detail="Shop could not be deleted or is already deleted.")
+
+        return {
+            "success": True,
+            "msg": "Shop has been soft-deleted. Storefront and digital store unpublished. 180-day statutory log preservation escrow activated.",
+            "shop_id": shop_id,
+            "is_deleted": True,
+            "deleted_at": res.get("deleted_at") if isinstance(res, dict) else None
+        }
+
+    async def delete(self, data: DeleteShopSchema, user_id: str) -> dict | None:
+        # If OTP is provided, verify it first
+        if data.otp:
+            from core.utils.otp_manager import verify_deletion_otp
+            is_valid, msg = await verify_deletion_otp(shop_id=data.shop_id, submitted_otp=data.otp)
+            if not is_valid:
+                raise HTTPException(status_code=400, detail=msg)
+
+        data_todel = DeleteShopDbSchema(
+            shop_id=data.shop_id,
+            user_id=user_id,
+            reason=data.reason
+        )
+        res = await self.shop_repo_obj.delete(data=data_todel)
+        if res:
+            # Sync soft deletion to MongoDB read_db
+            try:
+                from infras.read_db.main import SHOPS_COLLECTION
+                await SHOPS_COLLECTION.update_one(
+                    {"id": data.shop_id},
+                    {
+                        "$set": {
+                            "is_deleted": True,
+                            "visible_online": False,
+                            "visibility_only": True,
+                            "is_ordering_enabled": False,
+                            "deleted_at": str(res.get("deleted_at")) if isinstance(res, dict) and res.get("deleted_at") else None
+                        }
+                    }
+                )
+                ic(f"Synced shop soft-deletion to MongoDB for shop {data.shop_id}")
             except Exception as e:
                 ic(f"Failed to sync shop deletion to MongoDB: {e}")
-            
+
+            # Cancel active subscriptions
             try:
-                from integrations.utility_service import delete_assets
-                urls_to_delete = []
-                res_dict = dict(res) if hasattr(res, "_mapping") or isinstance(res, dict) else {}
-                if res_dict.get("logo_url"):
-                    urls_to_delete.append(res_dict.get("logo_url"))
-                if res_dict.get("banner_url"):
-                    urls_to_delete.append(res_dict.get("banner_url"))
-                if urls_to_delete:
-                    await delete_assets(urls=urls_to_delete)
-                    ic(f"Cleaned up shop logo/banner assets from storage: {urls_to_delete}")
+                from infras.primary_db.services.subscription_service import SubscriptionService
+                await SubscriptionService(session=self.session).cancel_subscription(shop_id=data.shop_id)
+                ic(f"Cancelled subscription for soft-deleted shop {data.shop_id}")
             except Exception as e:
-                ic(f"Failed to delete shop assets on shop deletion: {e}")
+                ic(f"Subscription cancellation note on shop delete: {e}")
+
+            # Invalidate cached role
+            try:
+                from core.permissions.role_checker import invalidate_user_role_cache
+                invalidate_user_role_cache(user_id=user_id, shop_id=data.shop_id)
+            except Exception:
+                pass
 
         return res
 
@@ -657,7 +798,7 @@ class ShopService(BaseServiceModel):
         try:
             from infras.read_db.services.shop_service import ReadDbShopService
             read_service = ReadDbShopService(payload=None, conditions={"id": data.shop_id})
-            res = await read_service.get_one(queries={"id": data.shop_id})
+            res = await read_service.get_one(queries={"id": data.shop_id, "is_deleted": {"$ne": True}})
         except Exception as e:
             ic(f"Failed to fetch shop from MongoDB: {e}")
             res = None
@@ -672,6 +813,8 @@ class ShopService(BaseServiceModel):
                     res['category'] = cats[0] if cats else ''
                     res['datas'] = res.pop('additional_infos', {}) or {}
                     res['image_urls'] = []
+        if res and res.get("is_deleted"):
+            return None
         if res:
             # If Mongo doc is missing operating_hours or delivery_options, fallback to Postgres
             if not res.get("operating_hours") or not res.get("delivery_options"):
@@ -707,7 +850,7 @@ class ShopService(BaseServiceModel):
             from infras.read_db.services.employee_service import ReadDbEmployeeService
             
             read_service = ReadDbShopService(payload=None, conditions={})
-            owned_shops = await read_service.getby_queries(queries={"user_id": data.user_id}) or []
+            owned_shops = await read_service.getby_queries(queries={"user_id": data.user_id, "is_deleted": {"$ne": True}}) or []
             
             emp_read_service = ReadDbEmployeeService(payload=None, conditions={})
             employees = await emp_read_service.getby_queries(queries={"user_id": data.user_id, "accepted": True}) or []
@@ -715,9 +858,13 @@ class ShopService(BaseServiceModel):
             
             emp_shops = []
             if emp_shop_ids:
-                emp_shops = await read_service.getby_queries(queries={"id": {"$in": emp_shop_ids}}) or []
+                emp_shops = await read_service.getby_queries(queries={"id": {"$in": emp_shop_ids}, "is_deleted": {"$ne": True}}) or []
                 
-            res_dict = {shop.get("id"): shop for shop in owned_shops + emp_shops if shop.get("id")}
+            res_dict = {
+                shop.get("id"): shop
+                for shop in owned_shops + emp_shops
+                if shop.get("id") and not shop.get("is_deleted")
+            }
             res = list(res_dict.values())
             if not res and not owned_shops and not employees:
                 res = None

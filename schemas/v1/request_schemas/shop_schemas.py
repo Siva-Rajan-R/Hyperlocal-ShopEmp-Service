@@ -64,6 +64,16 @@ class UpdateShopSchema(BaseModel):
 
 class DeleteShopSchema(BaseModel):
     shop_id:str
+    otp:Optional[str]=None
+    reason:Optional[str]=None
+
+class RequestShopDeletionSchema(BaseModel):
+    shop_id:Optional[str]=None
+
+class ConfirmShopDeletionSchema(BaseModel):
+    shop_id:Optional[str]=None
+    otp:str
+    reason:Optional[str]=None
 
 
 # Fetchable Schemas

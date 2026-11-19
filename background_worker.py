@@ -10,6 +10,7 @@ from infras.primary_db.models.shop_model import ShopAnnouncements
 from core.data_formats.enums.shop_enums import AnnouncementStatusEnum
 from arq import cron
 from arq.connections import RedisSettings
+from infras.primary_db.services.shop_purge_service import ShopPurgeService
 
 redis_url = os.getenv("PLATFORM_REDIS_URL") or "redis://127.0.0.1:6379"
 redis_settings = RedisSettings.from_dsn(redis_url)
@@ -18,6 +19,21 @@ redis_settings = RedisSettings.from_dsn(redis_url)
 # Create database engine
 engine = create_async_engine(SETTINGS.PG_DATABASE_URL)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+
+purge_service = ShopPurgeService()
+
+async def purge_expired_shops_cron(ctx):
+    """
+    Daily maintenance cron task:
+    Hard-deletes all soft-deleted shops and all their associated data
+    (products, stocks, orders, customers, suppliers, analytics, images)
+    that have been in is_deleted=True state for >= 180 days.
+    """
+    try:
+        report = await purge_service.run_expired_purge_job(retention_days=180)
+        print(f"[ShopPurgeCron] Completed 180-day hard purge. Result: {report}")
+    except Exception as e:
+        print(f"[ShopPurgeCron] Error during 180-day hard purge: {e}")
 
 async def check_and_update_announcements(ctx):
     """
@@ -70,6 +86,7 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     cron_jobs = [
-        cron(check_and_update_announcements, second={0, 10, 20, 30, 40, 50})
+        cron(check_and_update_announcements, second=0),
+        cron(purge_expired_shops_cron, hour=2, minute=0)
     ]
 

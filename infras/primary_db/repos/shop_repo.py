@@ -107,6 +107,8 @@ def _serialize_shop_model(shop: Shops) -> Optional[dict]:
         "has_delivery_options": has_deliv,
         "is_digital_store_configured": is_ds_configured,
         "can_show_digital_store_dashboard": is_ds_configured,
+        "is_deleted": bool(getattr(shop, "is_deleted", False)),
+        "deleted_at": shop.deleted_at.isoformat() if getattr(shop, "deleted_at", None) and hasattr(shop.deleted_at, "isoformat") else (str(shop.deleted_at) if getattr(shop, "deleted_at", None) else None),
         "image_urls": [],
         "operating_hours": hours_list,
         "delivery_options": delivery_list,
@@ -141,6 +143,8 @@ def _map_shop(row) -> Optional[dict]:
     d['has_delivery_options'] = False
     d['is_digital_store_configured'] = vis_online
     d['can_show_digital_store_dashboard'] = vis_online
+    d['is_deleted'] = bool(d.get("is_deleted", False))
+    d['deleted_at'] = str(d.get("deleted_at")) if d.get("deleted_at") else None
     d['image_urls'] = []
     return d
 
@@ -161,6 +165,8 @@ class ShopRepo(BaseRepoModel):
             Shops.logo_url,
             Shops.additional_infos,
             Shops.visible_online,
+            Shops.is_deleted,
+            Shops.deleted_at,
             Shops.updated_at,
             Shops.created_at,
             Shops.ui_id
@@ -172,9 +178,12 @@ class ShopRepo(BaseRepoModel):
         stmt = (
             select(Shops.id)
             .where(
-                or_(
-                    Shops.id==user_or_shop_id,
-                    Shops.user_id==user_or_shop_id
+                and_(
+                    or_(
+                        Shops.id==user_or_shop_id,
+                        Shops.user_id==user_or_shop_id
+                    ),
+                    Shops.is_deleted.is_(False)
                 )
             )
             .limit(1)
@@ -243,10 +252,16 @@ class ShopRepo(BaseRepoModel):
     @start_db_transaction
     async def delete(self,data:DeleteShopDbSchema)-> dict | None:
         shop_todel=(
-            delete(Shops)
+            update(Shops)
             .where(
                 Shops.id==data.shop_id,
-                Shops.user_id==data.user_id
+                Shops.user_id==data.user_id,
+                Shops.is_deleted.is_(False)
+            )
+            .values(
+                is_deleted=True,
+                deleted_at=func.now(),
+                visible_online=False
             )
         ).returning(
             *self.shop_cols
@@ -266,7 +281,8 @@ class ShopRepo(BaseRepoModel):
                 Shops.id.ilike(search_term),
                 func.cast(created_at,String).ilike(search_term)
             ),
-            Shops.sequence_id>cursor
+            Shops.sequence_id>cursor,
+            Shops.is_deleted.is_(False)
         ]
         if data.visible_online is not None:
             where_conds.append(Shops.visible_online == data.visible_online)
@@ -297,7 +313,10 @@ class ShopRepo(BaseRepoModel):
                 created_at,
             )
             .where(
-                Shops.id==data.shop_id
+                and_(
+                    Shops.id==data.shop_id,
+                    Shops.is_deleted.is_(False)
+                )
             )
         )
 
@@ -307,16 +326,22 @@ class ShopRepo(BaseRepoModel):
     
 
     async def getby_userid(self,data:GetShopByUserIdSchema)-> List[dict] | list:
-        # Shops owned by the user
-        stmt1 = select(Shops).where(Shops.user_id == data.user_id)
+        # Shops owned by the user (excluding soft-deleted)
+        stmt1 = select(Shops).where(
+            and_(
+                Shops.user_id == data.user_id,
+                Shops.is_deleted.is_(False)
+            )
+        )
         res1 = await self.session.execute(stmt1)
         owned_shops = res1.scalars().all()
 
-        # Shops where the user is an employee
+        # Shops where the user is an employee (excluding soft-deleted)
         stmt2 = select(Shops).join(Employees, Employees.shop_id == Shops.id).where(
             and_(
                 Employees.user_id == data.user_id,
-                Employees.accepted == True
+                Employees.accepted == True,
+                Shops.is_deleted.is_(False)
             )
         )
         res2 = await self.session.execute(stmt2)
@@ -335,7 +360,10 @@ class ShopRepo(BaseRepoModel):
                 Shops.id
             )
             .where(
-                Shops.id==data.shop_id
+                and_(
+                    Shops.id==data.shop_id,
+                    Shops.is_deleted.is_(False)
+                )
             )
         )
 
@@ -357,8 +385,9 @@ class ShopRepo(BaseRepoModel):
                 Shops.additional_infos.label("datas")
             )
             .where(
-                or_(
-                    Shops.id.ilike(search_term)
+                and_(
+                    Shops.id.ilike(search_term),
+                    Shops.is_deleted.is_(False)
                 )
             )
             .limit(limit=data.limit)
@@ -677,7 +706,12 @@ class ShopRepo(BaseRepoModel):
         return (await self.session.execute(stmt)).scalar() or 0
 
     async def is_shop_visible_online(self, shop_id: str) -> bool:
-        stmt = select(Shops.visible_online).where(Shops.id == shop_id)
+        stmt = select(Shops.visible_online).where(
+            and_(
+                Shops.id == shop_id,
+                Shops.is_deleted.is_(False)
+            )
+        )
         res = (await self.session.execute(stmt)).scalar_one_or_none()
         return bool(res)
 
@@ -722,7 +756,10 @@ class ShopRepo(BaseRepoModel):
         ).join(
             ShopFollowers, Shops.id == ShopFollowers.shop_id
         ).where(
-            ShopFollowers.user_id == user_id
+            and_(
+                ShopFollowers.user_id == user_id,
+                Shops.is_deleted.is_(False)
+            )
         )
         res = await self.session.execute(stmt)
         return [dict(r) for r in res.mappings().all()]
@@ -733,19 +770,32 @@ class ShopRepo(BaseRepoModel):
             *self.shop_cols,
             created_at
         ).where(
-            Shops.id.in_(shop_ids)
+            and_(
+                Shops.id.in_(shop_ids),
+                Shops.is_deleted.is_(False)
+            )
         )
         res = await self.session.execute(stmt)
         return [_map_shop(row) for row in res.mappings().all()]
 
     async def get_all_online_shops(self) -> List[dict]:
-        stmt = select(Shops).where(Shops.visible_online == True)
+        stmt = select(Shops).where(
+            and_(
+                Shops.visible_online == True,
+                Shops.is_deleted.is_(False)
+            )
+        )
         res = await self.session.execute(stmt)
         shops = res.scalars().all()
         return [_serialize_shop_model(s) for s in shops if s]
 
     async def get_shop_with_relations(self, shop_id: str) -> Optional[dict]:
-        stmt = select(Shops).where(Shops.id == shop_id)
+        stmt = select(Shops).where(
+            and_(
+                Shops.id == shop_id,
+                Shops.is_deleted.is_(False)
+            )
+        )
         res = await self.session.execute(stmt)
         shop = res.scalar_one_or_none()
         if not shop:
@@ -780,6 +830,7 @@ class ShopRepo(BaseRepoModel):
                 .where(
                     and_(
                         Shops.visible_online == True,
+                        Shops.is_deleted.is_(False),
                         ShopDelivery.type == dt_val,
                         or_(ShopDelivery.enabled == True, ShopDelivery.enabled == None)
                     )
@@ -787,7 +838,12 @@ class ShopRepo(BaseRepoModel):
                 .distinct()
             )
         else:
-            stmt = select(Shops).where(Shops.visible_online == True)
+            stmt = select(Shops).where(
+                and_(
+                    Shops.visible_online == True,
+                    Shops.is_deleted.is_(False)
+                )
+            )
         res = await self.session.execute(stmt)
         shops = res.scalars().all()
         return [_serialize_shop_model(s) for s in shops if s]

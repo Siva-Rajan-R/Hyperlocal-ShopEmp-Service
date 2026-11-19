@@ -52,6 +52,8 @@ migration_queries = [
     "ALTER TABLE shop_announcements ADD COLUMN IF NOT EXISTS status VARCHAR;",
     
     # employees table columns
+    "ALTER TABLE employees ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;",
+    "ALTER TABLE employees ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITH TIME ZONE;",
     "ALTER TABLE employees ADD COLUMN IF NOT EXISTS department VARCHAR;",
     "ALTER TABLE employees ALTER COLUMN department DROP NOT NULL;",
     "ALTER TABLE employees ADD COLUMN IF NOT EXISTS added_by VARCHAR;",

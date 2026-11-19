@@ -21,6 +21,12 @@ async def init_shop_employee_pg_db():
             
             # Auto-migration for schema upgrades across environments
             migration_queries = [
+                # Soft delete columns for shops and employees
+                "ALTER TABLE shops ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;",
+                "ALTER TABLE shops ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITH TIME ZONE;",
+                "ALTER TABLE employees ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;",
+                "ALTER TABLE employees ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITH TIME ZONE;",
+
                 # shop_delivery columns
                 "ALTER TABLE shop_delivery ADD COLUMN IF NOT EXISTS speed VARCHAR DEFAULT '';",
                 "ALTER TABLE shop_delivery ADD COLUMN IF NOT EXISTS free_shipping_amount FLOAT DEFAULT 0.0;",

@@ -90,6 +90,7 @@ class AnnouncementResponseSchema(BaseModel):
     type: str
     message: str
     call_to_action: Optional[str] = None
+    image_url: Optional[str] = None
     schedule_at: Optional[datetime] = None
     expire_at: Optional[datetime] = None
     send_to: str

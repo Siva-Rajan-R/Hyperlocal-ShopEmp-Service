@@ -50,6 +50,8 @@ async def init_shop_employee_pg_db():
                 
                 # shop_announcements columns
                 "ALTER TABLE shop_announcements ADD COLUMN IF NOT EXISTS call_to_action VARCHAR;",
+                "ALTER TABLE shop_announcements ADD COLUMN IF NOT EXISTS image_url TEXT;",
+                "ALTER TABLE shop_announcements ALTER COLUMN image_url TYPE TEXT;",
                 "ALTER TABLE shop_announcements ADD COLUMN IF NOT EXISTS schedule_at TIMESTAMP WITH TIME ZONE;",
                 "ALTER TABLE shop_announcements ADD COLUMN IF NOT EXISTS expire_at TIMESTAMP WITH TIME ZONE;",
                 "ALTER TABLE shop_announcements ADD COLUMN IF NOT EXISTS send_to VARCHAR;",

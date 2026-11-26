@@ -7,6 +7,7 @@ class CreateAnnouncementSchema(BaseModel):
     type: AnnouncementTypeEnum
     message: str
     call_to_action: Optional[str] = None
+    image_url: Optional[str] = None
     schedule_at: Optional[datetime] = None
     expire_at: Optional[datetime] = None
     send_to: AnnouncementSendToEnum
@@ -17,6 +18,7 @@ class UpdateAnnouncementSchema(BaseModel):
     type: Optional[AnnouncementTypeEnum] = None
     message: Optional[str] = None
     call_to_action: Optional[str] = None
+    image_url: Optional[str] = None
     schedule_at: Optional[datetime] = None
     expire_at: Optional[datetime] = None
     send_to: Optional[AnnouncementSendToEnum] = None

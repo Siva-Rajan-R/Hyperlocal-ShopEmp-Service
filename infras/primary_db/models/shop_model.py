@@ -1,5 +1,5 @@
 from ..main import BASE
-from sqlalchemy import Column, String,ForeignKey,Integer,TIMESTAMP,func,Boolean,Identity,BigInteger,ARRAY,Float,Time
+from sqlalchemy import Column, String,ForeignKey,Integer,TIMESTAMP,func,Boolean,Identity,BigInteger,ARRAY,Float,Time,Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -75,8 +75,9 @@ class ShopAnnouncements(BASE):
     id=Column(BigInteger,primary_key=True,autoincrement=True)
     shop_id=Column(String,ForeignKey("shops.id", ondelete="CASCADE"),nullable=False)
     type=Column(String,nullable=False)
-    message=Column(String,nullable=False) 
+    message=Column(Text,nullable=False) 
     call_to_action=Column(String,nullable=True)
+    image_url=Column(Text,nullable=True)
     schedule_at=Column(TIMESTAMP(timezone=True),nullable=True)
     expire_at=Column(TIMESTAMP(timezone=True),nullable=True)
     send_to=Column(String,nullable=False)

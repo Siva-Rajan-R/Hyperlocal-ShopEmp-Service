@@ -162,12 +162,18 @@ class ShopService(BaseServiceModel):
         is_dev = sub_env in ("development", "dev")
 
         if not is_dev:
-            # Count existing shops owned by this user
-            existing_shops_stmt = select(func.count(Shops.id)).where(Shops.user_id == user_id)
+            # Count existing shops owned by this user (excluding soft-deleted)
+            existing_shops_stmt = select(func.count(Shops.id)).where(
+                Shops.user_id == user_id,
+                Shops.is_deleted.is_(False)
+            )
             existing_count = (await self.session.execute(existing_shops_stmt)).scalar() or 0
 
             max_locations = 1
-            sub_stmt = select(ShopSubscriptions).join(Shops, ShopSubscriptions.shop_id == Shops.id).where(Shops.user_id == user_id).order_by(desc(ShopSubscriptions.created_at)).limit(1)
+            sub_stmt = select(ShopSubscriptions).join(Shops, ShopSubscriptions.shop_id == Shops.id).where(
+                Shops.user_id == user_id,
+                Shops.is_deleted.is_(False)
+            ).order_by(desc(ShopSubscriptions.created_at)).limit(1)
             user_sub = (await self.session.execute(sub_stmt)).scalar_one_or_none()
             if user_sub:
                 if user_sub.status == "expired":
@@ -384,6 +390,13 @@ class ShopService(BaseServiceModel):
             except Exception as msg_err:
                 ic(f"Failed to publish shop created event: {msg_err}")
 
+            try:
+                import asyncio
+                from integrations.utility_service import sync_shop_categories
+                asyncio.create_task(sync_shop_categories(shop_id=shop_id, categories=res_dict.get("categories") or []))
+            except Exception as sync_http_err:
+                ic(f"Failed to trigger direct sync_shop_categories on create: {sync_http_err}")
+
             return res_dict
         return res
         
@@ -593,6 +606,16 @@ class ShopService(BaseServiceModel):
                         shop_name_override=shop_name,
                         extra_meta={"event_type": "SHOP_VACATION_MODE", "vacation_mode": False},
                     )
+
+            # Sync product categories if shop categories were updated
+            if data.categories is not None:
+                try:
+                    import asyncio
+                    from integrations.utility_service import sync_shop_categories
+                    cats_to_sync = res_dict.get("categories") or []
+                    asyncio.create_task(sync_shop_categories(shop_id=data.id, categories=cats_to_sync))
+                except Exception as cat_err:
+                    ic(f"Failed to trigger sync_shop_categories on shop update: {cat_err}")
 
             full_shop = await self.shop_repo_obj.get_shop_with_relations(shop_id=data.id)
             return full_shop if full_shop else res_dict

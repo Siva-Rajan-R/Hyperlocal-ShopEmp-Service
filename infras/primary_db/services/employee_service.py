@@ -75,13 +75,19 @@ class EmployeeService(BaseServiceModel):
         shop_obj = (await self.session.execute(shop_stmt)).scalar_one_or_none()
         owner_id = shop_obj.user_id if shop_obj else owner_user_id
 
-        # Count all employees across all shops owned by this user account
-        owner_shops_subquery = select(Shops.id).where(Shops.user_id == owner_id)
+        # Count all employees across all active shops owned by this user account
+        owner_shops_subquery = select(Shops.id).where(
+            Shops.user_id == owner_id,
+            Shops.is_deleted.is_(False)
+        )
         total_emp_stmt = select(func.count(Employees.id)).where(Employees.shop_id.in_(owner_shops_subquery))
         total_user_count = (await self.session.execute(total_emp_stmt)).scalar() or 0
 
         # Check user's subscription
-        sub_stmt = select(ShopSubscriptions).join(Shops, ShopSubscriptions.shop_id == Shops.id).where(Shops.user_id == owner_id).order_by(desc(ShopSubscriptions.created_at)).limit(1)
+        sub_stmt = select(ShopSubscriptions).join(Shops, ShopSubscriptions.shop_id == Shops.id).where(
+            Shops.user_id == owner_id,
+            Shops.is_deleted.is_(False)
+        ).order_by(desc(ShopSubscriptions.created_at)).limit(1)
         user_sub = (await self.session.execute(sub_stmt)).scalar_one_or_none()
         if not user_sub:
             sub_stmt2 = select(ShopSubscriptions).where(ShopSubscriptions.shop_id == shop_id).order_by(desc(ShopSubscriptions.created_at)).limit(1)

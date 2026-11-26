@@ -54,6 +54,21 @@ async def get_ui_id(shop_id:str,entity_name:str="EMPLOYEE"):
         ic(f"Error fetching product ui id: {e}")
     return {}
 
+async def sync_shop_categories(shop_id: str, categories: list[str]) -> bool:
+    if not shop_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                f"{BASE_URL}/shop-categories/{shop_id}",
+                json={"categories": categories or []}
+            )
+            ic(f"sync_shop_categories response => {response.status_code}")
+            return response.status_code == 200
+    except Exception as e:
+        ic(f"Error syncing shop categories via HTTP: {e}")
+    return False
+
 
 
 async def upload_assets(files:list[UploadFile]):
@@ -110,5 +125,20 @@ async def delete_assets(urls:list[str]):
     except Exception as e:
         ic(f"Error fetching product ui id: {e}")
     return {}
+
+async def sync_shop_categories(shop_id: str, categories: list[str]) -> bool:
+    if not shop_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                f"{BASE_URL}/shop-categories/{shop_id}",
+                json={"categories": categories or []}
+            )
+            ic(f"sync_shop_categories response => {response.status_code}")
+            return response.status_code == 200
+    except Exception as e:
+        ic(f"Error syncing shop categories via HTTP: {e}")
+    return False
 
 

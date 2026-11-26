@@ -224,11 +224,17 @@ class SubscriptionService:
 
         # 1. Users count across all shops belonging to owner account
         if owner_id:
-            owner_shops_subquery = select(Shops.id).where(Shops.user_id == owner_id)
+            owner_shops_subquery = select(Shops.id).where(
+                Shops.user_id == owner_id,
+                Shops.is_deleted.is_(False)
+            )
             emp_stmt = select(func.count(Employees.id)).where(Employees.shop_id.in_(owner_shops_subquery))
             active_users_count = (await self.session.execute(emp_stmt)).scalar() or 0
 
-            loc_stmt = select(func.count(Shops.id)).where(Shops.user_id == owner_id)
+            loc_stmt = select(func.count(Shops.id)).where(
+                Shops.user_id == owner_id,
+                Shops.is_deleted.is_(False)
+            )
             locations_count = (await self.session.execute(loc_stmt)).scalar() or 1
         else:
             emp_stmt = select(func.count(Employees.id)).where(Employees.shop_id == shop_id)

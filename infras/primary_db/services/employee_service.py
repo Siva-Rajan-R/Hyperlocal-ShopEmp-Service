@@ -53,7 +53,7 @@ class EmployeeService(BaseServiceModel):
         self.employee_repo_obj=EmployeeRepo(session=session)
 
 
-    async def create(self, data:CreateEmployeeSchema, owner_user_id:str)-> dict:
+    async def create(self, data:CreateEmployeeSchema, owner_user_id:str, backend_url:str=None)-> dict:
         mock_expired = os.getenv("MOCK_SUBSCRIPTION_EXPIRED", "false").lower() in ("true", "1", "yes")
         if mock_expired:
             raise HTTPException(
@@ -122,12 +122,28 @@ class EmployeeService(BaseServiceModel):
                     )
                 )
 
+        # Check if an employee with this email already exists in this shop
+        existing_emp_check = await self.verify_employee(data=VerifyEmployeeSchema(
+            shop_id=shop_id,
+            email=data.email
+        ))
+        if existing_emp_check and existing_emp_check.get("exists"):
+            raise HTTPException(
+                status_code=409,
+                detail=ErrorResponseTypDict(
+                    msg="Error : Creating Employee",
+                    description=f"An employee with email '{data.email}' already exists in this shop",
+                    success=False,
+                    status_code=409
+                )
+            )
+
         employee_id=generate_uuid()
         
         # Check in Authentication Service by email or mobile number
         user_id = None
         temp_password = None
-        from integrations.auth_service import get_user_info
+        from integrations.auth_service import get_user_info, get_user_by_id
         user_res=await get_user_info(email=data.email,mobile_number=data.mobile_number)
                     
         if user_res:
@@ -135,9 +151,30 @@ class EmployeeService(BaseServiceModel):
         else:
             user_id = str(generate_uuid())
 
+        # Check if the user is the owner of this shop
+        if owner_id:
+            try:
+                owner_info = await get_user_by_id(user_id=owner_id)
+                if owner_info:
+                    owner_email = (owner_info.get("email") or "").strip().lower()
+                    if data.email and data.email.strip().lower() == owner_email:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=ErrorResponseTypDict(
+                                msg="Error : Creating Employee",
+                                description="Shop owner cannot be added as an employee",
+                                success=False,
+                                status_code=400
+                            )
+                        )
+            except HTTPException:
+                raise
+            except Exception as e:
+                ic(f"Note on owner email check: {e}")
+
         is_owner=(await self.session.execute(select(Shops.id).where(Shops.user_id==user_id))).mappings().all()
         ic(is_owner)
-        if is_owner:
+        if is_owner or user_id == owner_id:
             raise HTTPException(
                 status_code=400,
                 detail=ErrorResponseTypDict(
@@ -151,12 +188,12 @@ class EmployeeService(BaseServiceModel):
         existing_employee = await self.employee_repo_obj.is_employee_exists(employee_account_id=user_id, shop_id=shop_id)
         if existing_employee:
             raise HTTPException(
-                status_code=400,
+                status_code=409,
                 detail=ErrorResponseTypDict(
                     msg="Error : Creating Employee",
                     description="User is already an employee of this shop",
                     success=False,
-                    status_code=400
+                    status_code=409
                 )
             )
         
@@ -209,8 +246,28 @@ class EmployeeService(BaseServiceModel):
             except Exception as e:
                 ic(f"Failed to sync employee to MongoDB: {e}")
 
+            # Resolve shop name for branded email & notifications
+            shop_name = (shop_obj.name if shop_obj and getattr(shop_obj, "name", None) else None)
+            if not shop_name:
+                try:
+                    from infras.read_db.services.shop_service import ReadDbShopService
+                    read_service = ReadDbShopService(payload=None, conditions={"id": shop_id})
+                    shop_doc = await read_service.get_one(queries={"id": shop_id, "is_deleted": {"$ne": True}})
+                    if shop_doc and shop_doc.get("name"):
+                        shop_name = shop_doc.get("name")
+                except Exception as se:
+                    ic(f"Could not resolve shop name: {se}")
+            shop_name = shop_name or "inventQ Store"
+
             token = generate_verification_token(employee_id=employee_id, shop_id=shop_id)
-            await send_verification_email(email=data.email, name=data.name, token=token, temp_password=temp_password)
+            await send_verification_email(
+                email=data.email,
+                name=data.name,
+                token=token,
+                temp_password=temp_password,
+                backend_url=backend_url,
+                shop_name=shop_name
+            )
 
             await _send_activity_log(
                 shop_id=shop_id,
@@ -222,11 +279,11 @@ class EmployeeService(BaseServiceModel):
             )
         return res
 
-    async def create_bulk(self, data: List[CreateEmployeeSchema], owner_user_id: str) -> List[dict]:
+    async def create_bulk(self, data: List[CreateEmployeeSchema], owner_user_id: str, backend_url: str = None) -> List[dict]:
         results = []
         for item in data:
             try:
-                res = await self.create(data=item, owner_user_id=owner_user_id)
+                res = await self.create(data=item, owner_user_id=owner_user_id, backend_url=backend_url)
                 if res:
                     results.append(res)
             except Exception as e:
@@ -473,7 +530,35 @@ class EmployeeService(BaseServiceModel):
     async def verify_employee(self,data:VerifyEmployeeSchema)->dict:
         if not data.employee_id and not data.mobile_number and not data.email:
             return {'id':'','exists':False}
+
+        # 1. Check MongoDB Read DB first
+        try:
+            from infras.read_db.services.employee_service import ReadDbEmployeeService
+            import re
+            read_emp_service = ReadDbEmployeeService(payload=None, conditions={})
+            or_queries = []
+            if data.employee_id:
+                or_queries.append({"employee_id": data.employee_id})
+                or_queries.append({"id": data.employee_id})
+            if data.email and str(data.email).strip():
+                clean_email = str(data.email).strip().lower()
+                or_queries.append({"email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}})
+            if data.mobile_number and str(data.mobile_number).strip():
+                clean_mobile = str(data.mobile_number).strip()
+                or_queries.append({"mobile_number": clean_mobile})
+            
+            if or_queries:
+                mongo_query = {
+                    "shop_id": data.shop_id,
+                    "$or": or_queries
+                }
+                mongo_emp = await read_emp_service.get_one(queries=mongo_query)
+                if mongo_emp:
+                    return {'id': mongo_emp.get("employee_id") or mongo_emp.get("id"), 'exists': True}
+        except Exception as me:
+            ic(f"MongoDB employee verify check note: {me}")
         
+        # 2. Check Postgres Primary DB
         res=await self.employee_repo_obj.verify_employee(data=data)
         return res
     
@@ -579,6 +664,7 @@ class EmployeeService(BaseServiceModel):
         # 3. Check Auth-Service
         final_user_id = employee_dict.get("user_id")
         temp_password = None
+        is_new_user = False
         
         try:
             from integrations.auth_service import get_user_info, create_user_with_id
@@ -586,11 +672,11 @@ class EmployeeService(BaseServiceModel):
                 existing_user = await get_user_info(email=email, mobile_number=mobile_number)
                 if existing_user:
                     final_user_id = existing_user.get("user_id") or final_user_id
+                    is_new_user = False
                 else:
+                    is_new_user = True
                     import secrets
-                    import string
-                    rand_chars = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(8))
-                    generated_pwd = f"Emp@{rand_chars}"
+                    generated_pwd = secrets.token_urlsafe(10)
                     
                     await create_user_with_id(
                         email=email,
@@ -618,23 +704,34 @@ class EmployeeService(BaseServiceModel):
         except Exception as e:
             ic(f"Failed to sync acceptance to MongoDB: {e}")
 
-        # 6. Send credentials email to the employee
+        # 6. Send credentials email (if new user) or welcome email (if existing user)
         if email:
             try:
-                from core.utils.email_sender import send_employee_credentials_email
+                from core.utils.email_sender import send_employee_credentials_email, send_employee_welcome_email
                 from core.configs.settings_config import SETTINGS
                 login_url = f"{SETTINGS.FRONTEND_BASE_URL}/login" if hasattr(SETTINGS, 'FRONTEND_BASE_URL') and SETTINGS.FRONTEND_BASE_URL else "http://localhost:5173/login"
-                await send_employee_credentials_email(
-                    email=email,
-                    name=employee_name,
-                    password=temp_password,
-                    shop_name=shop_name,
-                    role=role,
-                    login_url=login_url
-                )
-                ic(f"Sent employee credentials email to {email}")
+                
+                if is_new_user and temp_password:
+                    await send_employee_credentials_email(
+                        email=email,
+                        name=employee_name,
+                        password=temp_password,
+                        shop_name=shop_name,
+                        role=role,
+                        login_url=login_url
+                    )
+                    ic(f"Sent employee credentials email (new user) to {email}")
+                else:
+                    await send_employee_welcome_email(
+                        email=email,
+                        name=employee_name,
+                        shop_name=shop_name,
+                        role=role,
+                        login_url=login_url
+                    )
+                    ic(f"Sent employee welcome email (existing user) to {email}")
             except Exception as mail_err:
-                ic(f"Failed to send credentials email to employee {email}: {mail_err}")
+                ic(f"Failed to send email to employee {email}: {mail_err}")
         
         return {
             "success": True,

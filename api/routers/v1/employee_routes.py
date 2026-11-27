@@ -1,8 +1,8 @@
 from icecream import ic
-from fastapi import APIRouter,Depends,Query
-from infras.primary_db.main import get_pg_async_session,AsyncSession
+from fastapi import APIRouter, Depends, Query, Request
+from infras.primary_db.main import get_pg_async_session, AsyncSession
 from typing import Annotated, List, Optional
-from ...handlers.employee import HandleEmployeeRequest,CreateEmployeeSchema,UpdateEmployeeSchema,DeleteEmployeeSchema,GetAllEmployeesSchema,GetEmployeeByIdSchema,GetEmployeeByShopIdSchema,SendVerifyEmployeeSchema,VerifyEmployeeTokenSchema
+from ...handlers.employee import HandleEmployeeRequest, CreateEmployeeSchema, UpdateEmployeeSchema, DeleteEmployeeSchema, GetAllEmployeesSchema, GetEmployeeByIdSchema, GetEmployeeByShopIdSchema, SendVerifyEmployeeSchema, VerifyEmployeeTokenSchema
 from core.permissions.role_checker import require_permission
 from core.configs.settings_config import SETTINGS
 router=APIRouter(
@@ -12,23 +12,51 @@ router=APIRouter(
 
 PG_ASYNC_SESSION=Annotated[AsyncSession,Depends(get_pg_async_session)]
 
+
+def _extract_request_backend_url(request: Optional[Request]) -> Optional[str]:
+    if not request:
+        return None
+    # 1. Custom header sent by frontend apiClient (dynamically reflects current host & gateway)
+    explicit = request.headers.get("x-backend-base-url") or request.headers.get("x-backend-url")
+    if explicit and explicit.strip():
+        url = explicit.strip().rstrip("/")
+        if not url.endswith("/api") and ("/api" in str(SETTINGS.BACKEND_BASE_URL or "")):
+            url += "/api"
+        return url
+
+    # 2. Forwarded headers from reverse proxy or gateway
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host")
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    if host and not any(host.startswith(h) for h in ["shopemp-service", "localhost:8001", "127.0.0.1:8001"]):
+        prefix = request.headers.get("x-forwarded-prefix") or ""
+        if not prefix and (request.url.path.startswith("/api") or "/api" in str(SETTINGS.BACKEND_BASE_URL or "")):
+            prefix = "/api"
+        return f"{proto}://{host}{prefix}".rstrip("/")
+
+    return None
+
+
 # Write methods
 @router.post('')
 async def create(
-    data:CreateEmployeeSchema,
-    session:PG_ASYNC_SESSION,
+    request: Request,
+    data: CreateEmployeeSchema,
+    session: PG_ASYNC_SESSION,
     auth_data: Annotated[dict, Depends(require_permission("create_employee"))]
 ):
-    return await HandleEmployeeRequest(session=session).create(data=data,user_id=auth_data["user_id"])
+    backend_url = _extract_request_backend_url(request)
+    return await HandleEmployeeRequest(session=session).create(data=data, user_id=auth_data["user_id"], backend_url=backend_url)
 
 
 @router.post('/bulk')
 async def create_bulk(
-    data:List[CreateEmployeeSchema],
-    session:PG_ASYNC_SESSION,
+    request: Request,
+    data: List[CreateEmployeeSchema],
+    session: PG_ASYNC_SESSION,
     auth_data: Annotated[dict, Depends(require_permission("create_employee"))]
 ):
-    return await HandleEmployeeRequest(session=session).create_bulk(data=data,user_id=auth_data["user_id"])
+    backend_url = _extract_request_backend_url(request)
+    return await HandleEmployeeRequest(session=session).create_bulk(data=data, user_id=auth_data["user_id"], backend_url=backend_url)
 
 
 @router.put('')
@@ -81,8 +109,9 @@ async def verify_token(session:PG_ASYNC_SESSION,data:VerifyEmployeeTokenSchema):
     return await HandleEmployeeRequest(session=session).verify_token(data=data)
 
 @router.post('/verify/resend')
-async def resend_verify_token(session:PG_ASYNC_SESSION,data:SendVerifyEmployeeSchema):
-    return await HandleEmployeeRequest(session=session).send_verify(data=data)
+async def resend_verify_token(request: Request, session: PG_ASYNC_SESSION, data: SendVerifyEmployeeSchema):
+    backend_url = _extract_request_backend_url(request)
+    return await HandleEmployeeRequest(session=session).send_verify(data=data, backend_url=backend_url)
 
 from pydantic import BaseModel
 class BulkDeleteEmployeeSchema(BaseModel):

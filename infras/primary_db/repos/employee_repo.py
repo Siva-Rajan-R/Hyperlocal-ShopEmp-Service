@@ -246,6 +246,12 @@ class EmployeeRepo(BaseRepoModel):
         conditions = []
         if data.employee_id:
             conditions.append(Employees.id == data.employee_id)
+        if data.email and str(data.email).strip():
+            clean_email = str(data.email).strip().lower()
+            conditions.append(func.lower(Employees.additional_infos.op("->>")("email")) == clean_email)
+        if data.mobile_number and str(data.mobile_number).strip():
+            clean_mobile = str(data.mobile_number).strip()
+            conditions.append(Employees.additional_infos.op("->>")("mobile_number") == clean_mobile)
             
         if not conditions:
             return {"id":'','exists':False}

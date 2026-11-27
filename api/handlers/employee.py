@@ -15,7 +15,7 @@ class HandleEmployeeRequest:
     def __init__(self,session:AsyncSession):
         self.session=session
 
-    async def create(self,data:CreateEmployeeSchema,user_id:str):
+    async def create(self,data:CreateEmployeeSchema,user_id:str,backend_url:str=None):
         # Check if the email being added belongs to the shop owner
         # try:
             # from schemas.v1.request_schemas.shop_schemas import GetShopByIdSchema
@@ -56,7 +56,7 @@ class HandleEmployeeRequest:
                 )
             )
         
-        res = await EmployeeService(session=self.session).create(data=data, owner_user_id=user_id)
+        res = await EmployeeService(session=self.session).create(data=data, owner_user_id=user_id, backend_url=backend_url)
         if res:
             return SuccessResponseTypDict(
                 detail=BaseResponseTypDict(
@@ -78,11 +78,11 @@ class HandleEmployeeRequest:
         )
 
 
-    async def create_bulk(self, data: List[CreateEmployeeSchema], user_id: str):
+    async def create_bulk(self, data: List[CreateEmployeeSchema], user_id: str, backend_url: str = None):
         created_list = []
         for item in data:
             try:
-                res_obj = await self.create(data=item, user_id=user_id)
+                res_obj = await self.create(data=item, user_id=user_id, backend_url=backend_url)
                 if isinstance(res_obj, dict) and res_obj.get("data"):
                     created_list.append(res_obj["data"])
             except Exception as e:
@@ -122,7 +122,7 @@ class HandleEmployeeRequest:
             data=res
         )
 
-    async def send_verify(self,data:SendVerifyEmployeeSchema):
+    async def send_verify(self,data:SendVerifyEmployeeSchema, backend_url: str = None):
         data_tocheck=GetEmployeeByIdSchema(id=data.id,shop_id=data.shop_id)
         get_res=await EmployeeService(session=self.session).getby_id(data=data_tocheck)
         ic(get_res)
@@ -163,8 +163,31 @@ class HandleEmployeeRequest:
                     )
                 )
 
+            # Resolve shop name for branded email
+            shop_name = "inventQ Store"
+            try:
+                from infras.read_db.services.shop_service import ReadDbShopService
+                read_service = ReadDbShopService(payload=None, conditions={"id": data.shop_id})
+                shop_doc = await read_service.get_one(queries={"id": data.shop_id, "is_deleted": {"$ne": True}})
+                if shop_doc and shop_doc.get("name"):
+                    shop_name = shop_doc.get("name")
+                elif self.session:
+                    from infras.primary_db.repos.shop_repo import ShopRepo
+                    from schemas.v1.request_schemas.shop_schemas import GetShopByIdSchema
+                    s_res = await ShopRepo(session=self.session).getby_id(data=GetShopByIdSchema(shop_id=data.shop_id))
+                    if s_res and getattr(s_res, "name", None):
+                        shop_name = getattr(s_res, "name")
+            except Exception as se:
+                ic(f"Could not resolve shop name in send_verify: {se}")
+
             token = generate_verification_token(employee_id=data.id, shop_id=data.shop_id)
-            sent = await send_verification_email(email=email, name=get_res.get('name') or 'Employee', token=token)
+            sent = await send_verification_email(
+                email=email,
+                name=get_res.get('name') or 'Employee',
+                token=token,
+                backend_url=backend_url,
+                shop_name=shop_name
+            )
             if sent:
                 return SuccessResponseTypDict(
                     detail=BaseResponseTypDict(

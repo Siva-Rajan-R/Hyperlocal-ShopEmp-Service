@@ -18,23 +18,176 @@ BACKEND_BASE_URL = SETTINGS.BACKEND_BASE_URL
 FRONTEND_BASE_URL = SETTINGS.FRONTEND_BASE_URL
 
 
-async def send_verification_email(email: str, name: str, token: str, temp_password: str = None):
-    verification_link = f"{BACKEND_BASE_URL}/employees/verify/token?token={token}"
+async def send_verification_email(
+    email: str,
+    name: str,
+    token: str,
+    temp_password: str = None,
+    backend_url: str = None,
+    shop_name: str = "inventQ Store"
+):
+    base = (backend_url or BACKEND_BASE_URL or "http://127.0.0.1:8900/api").strip().rstrip("/")
+    verification_link = f"{base}/employees/verify/token?token={token}"
+    shop_title = shop_name.strip() if shop_name and shop_name.strip() else "inventQ Store"
+
     logger.info(f"VERIFICATION URL: {verification_link}")
     if temp_password:
         logger.info(f"TEMPORARY PASSWORD: {temp_password}")
     
-    subject = "Verify Your Employee Account — RetailerPro"
+    subject = f"Verify Your Employee Account — {shop_title} | inventQ"
     
-    password_text = f"\nYour temporary password is: {temp_password}\nPlease change it after logging in." if temp_password else ""
+    password_text = f"\nYour temporary password is: {temp_password}\nPlease change it after logging in.\n" if temp_password else ""
 
-    body = f"""Hi {name},
+    plain_body = f"""Hi {name},
 
-You have been invited to join the shop. Please click the link below to accept the invitation and verify your account:
+You have been invited to join {shop_title} on inventQ.
+
+Please click the link below to accept the invitation and verify your employee account:
 {verification_link}
 {password_text}
+If you did not request or expect this invitation, please ignore this email.
 
-If you did not request this, please ignore this email.
+Best regards,
+{shop_title} & The inventQ Team
+"""
+
+    temp_password_html = f"""
+              <!-- Temporary Password Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; margin-bottom: 24px;">
+                <tr>
+                  <td style="padding: 16px 20px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #065f46; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px;">
+                      Temporary Password
+                    </div>
+                    <div style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 17px; font-weight: 800; color: #047857; letter-spacing: 1px;">
+                      {temp_password}
+                    </div>
+                    <div style="font-size: 12px; color: #065f46; margin-top: 6px; line-height: 1.4;">
+                      Please log in and update your password immediately after verifying your account.
+                    </div>
+                  </td>
+                </tr>
+              </table>
+    """ if temp_password else ""
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{subject}</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f3; margin: 0; padding: 32px 16px; color: #0f172a; -webkit-font-smoothing: antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      <td align="center">
+        <!-- Main Card Container -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 580px; background-color: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #dbe6dd; box-shadow: 0 10px 25px -5px rgba(24, 66, 39, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.03);">
+          
+          <!-- Header Banner -->
+          <tr>
+            <td style="background: linear-gradient(135deg, #184227 0%, #286038 60%, #11301b 100%); padding: 36px 32px; text-align: center;">
+              <!-- Brand Logo/Title -->
+              <div style="font-size: 26px; font-weight: 900; letter-spacing: -0.5px; color: #ffffff; margin-bottom: 6px;">
+                invent<span style="color: #6ee7b7;">Q</span>
+              </div>
+              <div style="font-size: 11px; font-weight: 700; color: #a7f3d0; text-transform: uppercase; letter-spacing: 2px;">
+                Modern Retail Operating System
+              </div>
+              
+              <!-- Tag Pill -->
+              <div style="margin-top: 18px;">
+                <span style="display: inline-block; background-color: rgba(255, 255, 255, 0.15); border: 1px solid rgba(255, 255, 255, 0.25); color: #ffffff; font-size: 12px; font-weight: 600; padding: 6px 16px; border-radius: 9999px; letter-spacing: 0.5px;">
+                  Employee Invitation
+                </span>
+              </div>
+            </td>
+          </tr>
+
+          <!-- Content Body -->
+          <tr>
+            <td style="padding: 36px 32px 28px 32px;">
+              <h2 style="margin: 0 0 14px 0; font-size: 20px; font-weight: 700; color: #0f172a; letter-spacing: -0.3px;">
+                Welcome to the team, {name}!
+              </h2>
+              <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #475569;">
+                You have been invited to join <strong>{shop_title}</strong> on <strong>inventQ</strong>. Please verify your employee account to activate your access to billing, inventory, and store operations.
+              </p>
+
+              <!-- Invitation Details Summary Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #f7faf8; border: 1px solid #e1ece3; border-radius: 12px; margin-bottom: 24px;">
+                <tr>
+                  <td style="padding: 16px 20px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size: 13px;">
+                      <tr>
+                        <td style="padding: 6px 0; color: #64748b; font-weight: 500; width: 38%;">Store Name:</td>
+                        <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">{shop_title}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 6px 0; color: #64748b; font-weight: 500;">Invited Email:</td>
+                        <td style="padding: 6px 0; color: #0f172a; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">{email}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding: 6px 0; color: #64748b; font-weight: 500;">Role &amp; Access:</td>
+                        <td style="padding: 6px 0; color: #184227; font-weight: 700;">Staff / Counter Terminal</td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              {temp_password_html}
+
+              <!-- CTA Button -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 28px 0 24px 0;">
+                <tr>
+                  <td align="center">
+                    <a href="{verification_link}" target="_blank" style="display: inline-block; background-color: #184227; color: #ffffff !important; font-size: 15px; font-weight: 700; text-decoration: none; padding: 15px 36px; border-radius: 10px; box-shadow: 0 4px 12px rgba(24, 66, 39, 0.25); text-align: center; letter-spacing: 0.2px;">
+                      Accept Invitation &amp; Verify Account &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Fallback Link Block -->
+              <div style="background-color: #f8fafc; border-radius: 8px; padding: 14px 16px; margin-bottom: 24px; border: 1px dashed #cbd5e1;">
+                <p style="margin: 0 0 6px 0; font-size: 12px; color: #64748b; font-weight: 500;">
+                  Button not working? Copy and paste this link into your web browser:
+                </p>
+                <div style="word-break: break-all; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.4;">
+                  <a href="{verification_link}" target="_blank" style="color: #184227; text-decoration: underline;">
+                    {verification_link}
+                  </a>
+                </div>
+              </div>
+
+              <!-- Security Notice -->
+              <div style="border-top: 1px solid #edf2f7; padding-top: 20px; font-size: 12px; line-height: 1.5; color: #64748b;">
+                <strong>Security Notice:</strong> If you did not expect this invitation or were not hired by <em>{shop_title}</em>, please ignore this email. Your email address will remain secure and unactivated.
+              </div>
+
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background-color: #f7faf8; border-top: 1px solid #e1ece3; padding: 22px 32px; text-align: center;">
+              <div style="font-size: 12px; font-weight: 700; color: #184227; margin-bottom: 4px;">
+                inventQ
+              </div>
+              <div style="font-size: 11px; color: #64748b; line-height: 1.5;">
+                The Complete Operating System for Hyperlocal Retail &amp; Store Management.<br>
+                &copy; 2026 inventQ. All rights reserved.
+              </div>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
 """
 
     if not SMTP_USER or not SMTP_PASS:
@@ -47,11 +200,12 @@ If you did not request this, please ignore this email.
 
     def _send():
         try:
-            msg = MIMEMultipart()
-            msg['From'] = SMTP_USER
+            msg = MIMEMultipart("alternative")
+            msg['From'] = f"inventQ <{SMTP_USER}>" if SMTP_USER else "inventQ"
             msg['To'] = email
             msg['Subject'] = subject
-            msg.attach(MIMEText(body, 'plain'))
+            msg.attach(MIMEText(plain_body, 'plain'))
+            msg.attach(MIMEText(html_body, 'html'))
             
             with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
                 server.starttls()
@@ -62,6 +216,119 @@ If you did not request this, please ignore this email.
         except Exception as e:
             ic(f"Failed to send email to {email}: {e}")
             logger.error(f"Failed to send email to {email}: {e}")
+            return False
+
+    return await asyncio.to_thread(_send)
+
+
+async def send_employee_welcome_email(
+    email: str,
+    name: str,
+    shop_name: str = "Retail Store",
+    role: str = "STAFF",
+    login_url: str = None
+):
+    target_login_url = login_url or (f"{FRONTEND_BASE_URL}/login" if FRONTEND_BASE_URL else "http://localhost:5173/login")
+    subject = f"Welcome to {shop_name} — Employee Access Verified"
+
+    plain_body = f"""Hello {name},
+
+Welcome to {shop_name}! Your employee invitation has been successfully accepted and verified.
+
+Since you already have an inventQ user account, you can log in using your existing password.
+Portal Link: {target_login_url}
+Email: {email}
+Role: {role}
+
+Best regards,
+{shop_name} & inventQ Team
+"""
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{subject}</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f3; margin: 0; padding: 20px; color: #1e293b; }}
+    .container {{ max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #dbe6dd; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
+    .header {{ background: linear-gradient(135deg, #184227, #286038, #11301b); padding: 28px 24px; text-align: center; color: #ffffff; }}
+    .header h1 {{ margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }}
+    .header p {{ margin: 6px 0 0 0; font-size: 11px; color: #a7f3d0; text-transform: uppercase; font-weight: 700; letter-spacing: 1px; }}
+    .content {{ padding: 28px 24px; }}
+    .greeting {{ font-size: 15px; font-weight: 600; color: #0f172a; margin-bottom: 8px; }}
+    .desc {{ font-size: 13px; line-height: 1.6; color: #475569; margin-bottom: 20px; }}
+    .card {{ background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px; }}
+    .btn {{ display: block; text-align: center; background: #184227; color: #ffffff !important; text-decoration: none; font-weight: 700; font-size: 14px; padding: 14px 24px; border-radius: 10px; margin-top: 10px; }}
+    .footer {{ padding: 18px 24px; background: #f7faf8; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #dbe6dd; }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>inventQ Hub</h1>
+      <p>Employee Access Verified</p>
+    </div>
+    <div class="content">
+      <div class="greeting">Hello {name},</div>
+      <p class="desc">
+        Welcome to <strong>{shop_name}</strong>! Your employee invitation has been successfully accepted and verified. You can now access your shop dashboard and counter billing using your existing inventQ credentials.
+      </p>
+
+      <div class="card">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Store</td>
+            <td style="padding: 8px 0; text-align: right; color: #0f172a; font-weight: 700;">{shop_name}</td>
+          </tr>
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Role</td>
+            <td style="padding: 8px 0; text-align: right; color: #184227; font-weight: 700;">{role}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Email (Username)</td>
+            <td style="padding: 8px 0; text-align: right; color: #0f172a; font-weight: 700; font-family: monospace;">{email}</td>
+          </tr>
+        </table>
+      </div>
+
+      <a href="{target_login_url}" class="btn" target="_blank">Log In to Your Store Portal</a>
+    </div>
+    <div class="footer">
+      This is an automated notification from inventQ sent to {email}.
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+    if not SMTP_USER or not SMTP_PASS:
+        ic("--- [DEV MODE / NO SMTP] Sending Employee Welcome Email ---")
+        ic(f"To: {email}")
+        ic(f"Subject: {subject}")
+        ic(f"Shop: {shop_name}")
+        ic(f"Role: {role}")
+        ic("-----------------------------------------------------")
+        return True
+
+    def _send():
+        try:
+            msg = MIMEMultipart("alternative")
+            msg['From'] = SMTP_USER
+            msg['To'] = email
+            msg['Subject'] = subject
+            msg.attach(MIMEText(plain_body, 'plain'))
+            msg.attach(MIMEText(html_body, 'html'))
+            
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.send_message(msg)
+            ic(f"Employee welcome email sent to {email} successfully.")
+            return True
+        except Exception as e:
+            ic(f"Failed to send welcome email to {email}: {e}")
+            logger.error(f"Failed to send welcome email to {email}: {e}")
             return False
 
     return await asyncio.to_thread(_send)
@@ -95,7 +362,7 @@ Role: {role}
 For security, please log in and change your password immediately.
 
 Best regards,
-{shop_name} & RetailerPro Team
+{shop_name} & inventQ Team
 """
 
     html_body = f"""<!DOCTYPE html>
@@ -104,28 +371,23 @@ Best regards,
   <meta charset="utf-8">
   <title>{subject}</title>
   <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #1e293b; }}
-    .container {{ max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
-    .header {{ background: linear-gradient(135deg, #2563eb, #1d4ed8, #1e40af); padding: 28px 24px; text-align: center; color: #ffffff; }}
-    .header h1 {{ margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px; }}
-    .header p {{ margin: 6px 0 0 0; font-size: 12px; color: #bfdbfe; text-transform: uppercase; font-weight: 700; letter-spacing: 1px; }}
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f3; margin: 0; padding: 20px; color: #1e293b; }}
+    .container {{ max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #dbe6dd; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
+    .header {{ background: linear-gradient(135deg, #184227, #286038, #11301b); padding: 28px 24px; text-align: center; color: #ffffff; }}
+    .header h1 {{ margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }}
+    .header p {{ margin: 6px 0 0 0; font-size: 11px; color: #a7f3d0; text-transform: uppercase; font-weight: 700; letter-spacing: 1px; }}
     .content {{ padding: 28px 24px; }}
     .greeting {{ font-size: 15px; font-weight: 600; color: #0f172a; margin-bottom: 8px; }}
     .desc {{ font-size: 13px; line-height: 1.6; color: #475569; margin-bottom: 20px; }}
     .card {{ background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px; }}
-    .card-row {{ display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #e2e8f0; font-size: 13px; }}
-    .card-row:last-child {{ border-bottom: none; }}
-    .card-label {{ color: #64748b; font-weight: 600; }}
-    .card-value {{ color: #0f172a; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }}
-    .password-badge {{ background: #dbeafe; color: #1e40af; padding: 2px 8px; border-radius: 6px; font-weight: 800; }}
-    .btn {{ display: block; text-align: center; background: #2563eb; color: #ffffff !important; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 24px; border-radius: 10px; margin-top: 10px; }}
-    .footer {{ padding: 18px 24px; background: #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; }}
+    .btn {{ display: block; text-align: center; background: #184227; color: #ffffff !important; text-decoration: none; font-weight: 700; font-size: 14px; padding: 14px 24px; border-radius: 10px; margin-top: 10px; }}
+    .footer {{ padding: 18px 24px; background: #f7faf8; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #dbe6dd; }}
   </style>
 </head>
 <body>
   <div class="container">
     <div class="header">
-      <h1>RetailerPro Hub</h1>
+      <h1>inventQ Hub</h1>
       <p>Employee Account Activated</p>
     </div>
     <div class="content">
@@ -142,7 +404,7 @@ Best regards,
           </tr>
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Role</td>
-            <td style="padding: 8px 0; text-align: right; color: #2563eb; font-weight: 700;">{role}</td>
+            <td style="padding: 8px 0; text-align: right; color: #184227; font-weight: 700;">{role}</td>
           </tr>
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Email (Username)</td>
@@ -150,7 +412,7 @@ Best regards,
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Password</td>
-            <td style="padding: 8px 0; text-align: right; color: #1e40af; font-weight: 800; font-family: monospace; background: #eff6ff; border-radius: 4px; padding-right: 6px;">{password_display}</td>
+            <td style="padding: 8px 0; text-align: right; color: #065f46; font-weight: 800; font-family: monospace; background: #ecfdf5; border-radius: 4px; padding-right: 6px;">{password_display}</td>
           </tr>
         </table>
       </div>
@@ -162,7 +424,7 @@ Best regards,
       </p>
     </div>
     <div class="footer">
-      This is an automated notification sent to {email}. If you have any questions, contact your shop administrator.
+      This is an automated notification from inventQ sent to {email}. If you have any questions, contact your shop administrator.
     </div>
   </div>
 </body>
@@ -198,6 +460,119 @@ Best regards,
         except Exception as e:
             ic(f"Failed to send credentials email to {email}: {e}")
             logger.error(f"Failed to send credentials email to {email}: {e}")
+            return False
+
+    return await asyncio.to_thread(_send)
+
+
+async def send_employee_welcome_email(
+    email: str,
+    name: str,
+    shop_name: str = "Retail Store",
+    role: str = "STAFF",
+    login_url: str = None
+):
+    target_login_url = login_url or (f"{FRONTEND_BASE_URL}/login" if FRONTEND_BASE_URL else "http://localhost:5173/login")
+    subject = f"Welcome to {shop_name} — Employee Access Verified"
+
+    plain_body = f"""Hello {name},
+
+Welcome to {shop_name}! Your employee invitation has been successfully accepted and verified.
+
+Since you already have an inventQ user account, you can log in using your existing password.
+Portal Link: {target_login_url}
+Email: {email}
+Role: {role}
+
+Best regards,
+{shop_name} & inventQ Team
+"""
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{subject}</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f3; margin: 0; padding: 20px; color: #1e293b; }}
+    .container {{ max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #dbe6dd; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
+    .header {{ background: linear-gradient(135deg, #184227, #286038, #11301b); padding: 28px 24px; text-align: center; color: #ffffff; }}
+    .header h1 {{ margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }}
+    .header p {{ margin: 6px 0 0 0; font-size: 11px; color: #a7f3d0; text-transform: uppercase; font-weight: 700; letter-spacing: 1px; }}
+    .content {{ padding: 28px 24px; }}
+    .greeting {{ font-size: 15px; font-weight: 600; color: #0f172a; margin-bottom: 8px; }}
+    .desc {{ font-size: 13px; line-height: 1.6; color: #475569; margin-bottom: 20px; }}
+    .card {{ background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px; }}
+    .btn {{ display: block; text-align: center; background: #184227; color: #ffffff !important; text-decoration: none; font-weight: 700; font-size: 14px; padding: 14px 24px; border-radius: 10px; margin-top: 10px; }}
+    .footer {{ padding: 18px 24px; background: #f7faf8; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #dbe6dd; }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>inventQ Hub</h1>
+      <p>Employee Access Verified</p>
+    </div>
+    <div class="content">
+      <div class="greeting">Hello {name},</div>
+      <p class="desc">
+        Welcome to <strong>{shop_name}</strong>! Your employee invitation has been successfully accepted and verified. You can now access your shop dashboard and counter billing using your existing inventQ credentials.
+      </p>
+
+      <div class="card">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Store</td>
+            <td style="padding: 8px 0; text-align: right; color: #0f172a; font-weight: 700;">{shop_name}</td>
+          </tr>
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Role</td>
+            <td style="padding: 8px 0; text-align: right; color: #184227; font-weight: 700;">{role}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Email (Username)</td>
+            <td style="padding: 8px 0; text-align: right; color: #0f172a; font-weight: 700; font-family: monospace;">{email}</td>
+          </tr>
+        </table>
+      </div>
+
+      <a href="{target_login_url}" class="btn" target="_blank">Log In to Your Store Portal</a>
+    </div>
+    <div class="footer">
+      This is an automated notification from inventQ sent to {email}.
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+    if not SMTP_USER or not SMTP_PASS:
+        ic("--- [DEV MODE / NO SMTP] Sending Employee Welcome Email ---")
+        ic(f"To: {email}")
+        ic(f"Subject: {subject}")
+        ic(f"Shop: {shop_name}")
+        ic(f"Role: {role}")
+        ic("-----------------------------------------------------")
+        return True
+
+    def _send():
+        try:
+            msg = MIMEMultipart("alternative")
+            msg['From'] = SMTP_USER
+            msg['To'] = email
+            msg['Subject'] = subject
+            msg.attach(MIMEText(plain_body, 'plain'))
+            msg.attach(MIMEText(html_body, 'html'))
+            
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.send_message(msg)
+            ic(f"Employee welcome email sent to {email} successfully.")
+            return True
+        except Exception as e:
+            ic(f"Failed to send welcome email to {email}: {e}")
+            logger.error(f"Failed to send welcome email to {email}: {e}")
             return False
 
     return await asyncio.to_thread(_send)
@@ -426,6 +801,119 @@ InventQ & RetailerPro Team
     return await asyncio.to_thread(_send)
 
 
+async def send_employee_welcome_email(
+    email: str,
+    name: str,
+    shop_name: str = "Retail Store",
+    role: str = "STAFF",
+    login_url: str = None
+):
+    target_login_url = login_url or (f"{FRONTEND_BASE_URL}/login" if FRONTEND_BASE_URL else "http://localhost:5173/login")
+    subject = f"Welcome to {shop_name} — Employee Access Verified"
+
+    plain_body = f"""Hello {name},
+
+Welcome to {shop_name}! Your employee invitation has been successfully accepted and verified.
+
+Since you already have an inventQ user account, you can log in using your existing password.
+Portal Link: {target_login_url}
+Email: {email}
+Role: {role}
+
+Best regards,
+{shop_name} & inventQ Team
+"""
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{subject}</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f3; margin: 0; padding: 20px; color: #1e293b; }}
+    .container {{ max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #dbe6dd; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
+    .header {{ background: linear-gradient(135deg, #184227, #286038, #11301b); padding: 28px 24px; text-align: center; color: #ffffff; }}
+    .header h1 {{ margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }}
+    .header p {{ margin: 6px 0 0 0; font-size: 11px; color: #a7f3d0; text-transform: uppercase; font-weight: 700; letter-spacing: 1px; }}
+    .content {{ padding: 28px 24px; }}
+    .greeting {{ font-size: 15px; font-weight: 600; color: #0f172a; margin-bottom: 8px; }}
+    .desc {{ font-size: 13px; line-height: 1.6; color: #475569; margin-bottom: 20px; }}
+    .card {{ background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px; }}
+    .btn {{ display: block; text-align: center; background: #184227; color: #ffffff !important; text-decoration: none; font-weight: 700; font-size: 14px; padding: 14px 24px; border-radius: 10px; margin-top: 10px; }}
+    .footer {{ padding: 18px 24px; background: #f7faf8; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #dbe6dd; }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>inventQ Hub</h1>
+      <p>Employee Access Verified</p>
+    </div>
+    <div class="content">
+      <div class="greeting">Hello {name},</div>
+      <p class="desc">
+        Welcome to <strong>{shop_name}</strong>! Your employee invitation has been successfully accepted and verified. You can now access your shop dashboard and counter billing using your existing inventQ credentials.
+      </p>
+
+      <div class="card">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Store</td>
+            <td style="padding: 8px 0; text-align: right; color: #0f172a; font-weight: 700;">{shop_name}</td>
+          </tr>
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Role</td>
+            <td style="padding: 8px 0; text-align: right; color: #184227; font-weight: 700;">{role}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Email (Username)</td>
+            <td style="padding: 8px 0; text-align: right; color: #0f172a; font-weight: 700; font-family: monospace;">{email}</td>
+          </tr>
+        </table>
+      </div>
+
+      <a href="{target_login_url}" class="btn" target="_blank">Log In to Your Store Portal</a>
+    </div>
+    <div class="footer">
+      This is an automated notification from inventQ sent to {email}.
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+    if not SMTP_USER or not SMTP_PASS:
+        ic("--- [DEV MODE / NO SMTP] Sending Employee Welcome Email ---")
+        ic(f"To: {email}")
+        ic(f"Subject: {subject}")
+        ic(f"Shop: {shop_name}")
+        ic(f"Role: {role}")
+        ic("-----------------------------------------------------")
+        return True
+
+    def _send():
+        try:
+            msg = MIMEMultipart("alternative")
+            msg['From'] = SMTP_USER
+            msg['To'] = email
+            msg['Subject'] = subject
+            msg.attach(MIMEText(plain_body, 'plain'))
+            msg.attach(MIMEText(html_body, 'html'))
+            
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.send_message(msg)
+            ic(f"Employee welcome email sent to {email} successfully.")
+            return True
+        except Exception as e:
+            ic(f"Failed to send welcome email to {email}: {e}")
+            logger.error(f"Failed to send welcome email to {email}: {e}")
+            return False
+
+    return await asyncio.to_thread(_send)
+
+
 async def send_shop_deletion_otp_email(
     email: str,
     shop_name: str,
@@ -574,6 +1062,119 @@ https://inventq.in
         except Exception as e:
             ic(f"Failed to dispatch shop deletion OTP email to {email}: {e}")
             logger.error(f"Failed to dispatch shop deletion OTP email to {email}: {e}")
+            return False
+
+    return await asyncio.to_thread(_send)
+
+
+async def send_employee_welcome_email(
+    email: str,
+    name: str,
+    shop_name: str = "Retail Store",
+    role: str = "STAFF",
+    login_url: str = None
+):
+    target_login_url = login_url or (f"{FRONTEND_BASE_URL}/login" if FRONTEND_BASE_URL else "http://localhost:5173/login")
+    subject = f"Welcome to {shop_name} — Employee Access Verified"
+
+    plain_body = f"""Hello {name},
+
+Welcome to {shop_name}! Your employee invitation has been successfully accepted and verified.
+
+Since you already have an inventQ user account, you can log in using your existing password.
+Portal Link: {target_login_url}
+Email: {email}
+Role: {role}
+
+Best regards,
+{shop_name} & inventQ Team
+"""
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>{subject}</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f3; margin: 0; padding: 20px; color: #1e293b; }}
+    .container {{ max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #dbe6dd; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
+    .header {{ background: linear-gradient(135deg, #184227, #286038, #11301b); padding: 28px 24px; text-align: center; color: #ffffff; }}
+    .header h1 {{ margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }}
+    .header p {{ margin: 6px 0 0 0; font-size: 11px; color: #a7f3d0; text-transform: uppercase; font-weight: 700; letter-spacing: 1px; }}
+    .content {{ padding: 28px 24px; }}
+    .greeting {{ font-size: 15px; font-weight: 600; color: #0f172a; margin-bottom: 8px; }}
+    .desc {{ font-size: 13px; line-height: 1.6; color: #475569; margin-bottom: 20px; }}
+    .card {{ background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px 20px; margin-bottom: 24px; }}
+    .btn {{ display: block; text-align: center; background: #184227; color: #ffffff !important; text-decoration: none; font-weight: 700; font-size: 14px; padding: 14px 24px; border-radius: 10px; margin-top: 10px; }}
+    .footer {{ padding: 18px 24px; background: #f7faf8; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #dbe6dd; }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>inventQ Hub</h1>
+      <p>Employee Access Verified</p>
+    </div>
+    <div class="content">
+      <div class="greeting">Hello {name},</div>
+      <p class="desc">
+        Welcome to <strong>{shop_name}</strong>! Your employee invitation has been successfully accepted and verified. You can now access your shop dashboard and counter billing using your existing inventQ credentials.
+      </p>
+
+      <div class="card">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Store</td>
+            <td style="padding: 8px 0; text-align: right; color: #0f172a; font-weight: 700;">{shop_name}</td>
+          </tr>
+          <tr style="border-bottom: 1px solid #e2e8f0;">
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Role</td>
+            <td style="padding: 8px 0; text-align: right; color: #184227; font-weight: 700;">{role}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #64748b; font-weight: 600;">Email (Username)</td>
+            <td style="padding: 8px 0; text-align: right; color: #0f172a; font-weight: 700; font-family: monospace;">{email}</td>
+          </tr>
+        </table>
+      </div>
+
+      <a href="{target_login_url}" class="btn" target="_blank">Log In to Your Store Portal</a>
+    </div>
+    <div class="footer">
+      This is an automated notification from inventQ sent to {email}.
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+    if not SMTP_USER or not SMTP_PASS:
+        ic("--- [DEV MODE / NO SMTP] Sending Employee Welcome Email ---")
+        ic(f"To: {email}")
+        ic(f"Subject: {subject}")
+        ic(f"Shop: {shop_name}")
+        ic(f"Role: {role}")
+        ic("-----------------------------------------------------")
+        return True
+
+    def _send():
+        try:
+            msg = MIMEMultipart("alternative")
+            msg['From'] = SMTP_USER
+            msg['To'] = email
+            msg['Subject'] = subject
+            msg.attach(MIMEText(plain_body, 'plain'))
+            msg.attach(MIMEText(html_body, 'html'))
+            
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.send_message(msg)
+            ic(f"Employee welcome email sent to {email} successfully.")
+            return True
+        except Exception as e:
+            ic(f"Failed to send welcome email to {email}: {e}")
+            logger.error(f"Failed to send welcome email to {email}: {e}")
             return False
 
     return await asyncio.to_thread(_send)

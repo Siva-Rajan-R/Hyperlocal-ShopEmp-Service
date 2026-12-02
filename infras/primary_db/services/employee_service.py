@@ -93,13 +93,34 @@ class EmployeeService(BaseServiceModel):
             sub_stmt2 = select(ShopSubscriptions).where(ShopSubscriptions.shop_id == shop_id).order_by(desc(ShopSubscriptions.created_at)).limit(1)
             user_sub = (await self.session.execute(sub_stmt2)).scalar_one_or_none()
 
-        # Check subscription environment: in development, creation is unlimited
+        # Check subscription environment: in development or exempt owner, creation is unlimited
         sub_env = (os.getenv("SUBSCRIPTION_ENVIRONMENT") or os.getenv("SHOP_EMP_ENVIRONMENT") or os.getenv("ENVIRONMENT") or "development").strip().lower()
         is_dev = sub_env in ("development", "dev")
+        from infras.primary_db.services.subscription_service import SubscriptionService, _to_utc
+        from datetime import datetime, timedelta, timezone
+        _, signup_anchor, is_exempt = await SubscriptionService(session=self.session)._resolve_owner_profile(
+            shop_id=shop_id,
+            owner_id=owner_id,
+            shop_obj=shop_obj,
+        )
 
         mock_expired = os.getenv("MOCK_SUBSCRIPTION_EXPIRED", "false").lower() == "true"
-        if not is_dev:
-            if mock_expired or (user_sub and user_sub.status == "expired"):
+        if not is_dev and not is_exempt:
+            now_utc = datetime.now(timezone.utc)
+            sub_expired = False
+            if mock_expired:
+                sub_expired = True
+            elif user_sub:
+                if user_sub.status == "expired":
+                    sub_expired = True
+                elif user_sub.status == "trialing" and _to_utc(user_sub.trial_ends_at) and now_utc > _to_utc(user_sub.trial_ends_at):
+                    sub_expired = True
+                elif user_sub.status == "active" and _to_utc(user_sub.current_period_end) and now_utc > _to_utc(user_sub.current_period_end):
+                    sub_expired = True
+            elif now_utc > (signup_anchor + timedelta(days=14)):
+                sub_expired = True
+
+            if sub_expired:
                 raise HTTPException(
                     status_code=403,
                     detail=ErrorResponseTypDict(

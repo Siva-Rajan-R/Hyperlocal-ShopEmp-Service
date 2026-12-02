@@ -7,7 +7,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # BASE_URL = "http://127.0.0.1:8000/utilities"
-BASE_URL = f"{os.getenv("UTILITY_SERVICE_URL")}/utilities"
+BASE_URL = f"{os.getenv('UTILITY_SERVICE_URL')}/utilities"
+
 
 async def get_shop_category(shop_id: str, category_id: str) -> Dict[str, Any]:
     if not shop_id or not category_id:
@@ -15,7 +16,7 @@ async def get_shop_category(shop_id: str, category_id: str) -> Dict[str, Any]:
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(f"{BASE_URL}/shop-categories/by/id/{shop_id}/{category_id}")
-            ic("catgory => ",response)
+            ic("catgory => ", response)
             if response.status_code == 200:
                 data = response.json()
                 if data and "data" in data:
@@ -23,6 +24,7 @@ async def get_shop_category(shop_id: str, category_id: str) -> Dict[str, Any]:
     except Exception as e:
         ic(f"Error fetching shop category: {e}")
     return {}
+
 
 async def get_shop_unit(shop_id: str, unit_id: str) -> Dict[str, Any]:
     if not shop_id or not unit_id:
@@ -39,11 +41,11 @@ async def get_shop_unit(shop_id: str, unit_id: str) -> Dict[str, Any]:
     return {}
 
 
-async def get_ui_id(shop_id:str,entity_name:str="EMPLOYEE"):
+async def get_ui_id(shop_id: str, entity_name: str = "EMPLOYEE"):
     try:
         async with httpx.AsyncClient() as request:
-            response=await request.get(f"{BASE_URL}/shop-ui-ids/next/{shop_id}/{entity_name}")
-            ic("product ui id => ",response)
+            response = await request.get(f"{BASE_URL}/shop-ui-ids/next/{shop_id}/{entity_name}")
+            ic("product ui id => ", response)
             if response.status_code == 200:
                 data = response.json()
                 if data and "data" in data:
@@ -54,11 +56,12 @@ async def get_ui_id(shop_id:str,entity_name:str="EMPLOYEE"):
         ic(f"Error fetching product ui id: {e}")
     return {}
 
+
 async def sync_shop_categories(shop_id: str, categories: list[str]) -> bool:
     if not shop_id:
         return False
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=5.0) as client:
             response = await client.post(
                 f"{BASE_URL}/shop-categories/{shop_id}",
                 json={"categories": categories or []}
@@ -70,8 +73,43 @@ async def sync_shop_categories(shop_id: str, categories: list[str]) -> bool:
     return False
 
 
+async def init_shop_units(shop_id: str) -> bool:
+    if not shop_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(f"{BASE_URL}/shop-units/{shop_id}", json={})
+            ic(f"init_shop_units response => {response.status_code}")
+            return response.status_code == 200
+    except Exception as e:
+        ic(f"Error initializing shop units via HTTP: {e}")
+    return False
 
-async def upload_assets(files:list[UploadFile]):
+
+async def init_shop_ui_ids(shop_id: str) -> bool:
+    if not shop_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(f"{BASE_URL}/shop-ui-ids/{shop_id}", json={})
+            ic(f"init_shop_ui_ids response => {response.status_code}")
+            return response.status_code == 200
+    except Exception as e:
+        ic(f"Error initializing shop ui ids via HTTP: {e}")
+    return False
+
+
+async def init_shop_defaults_http(shop_id: str, categories: list[str]) -> None:
+    import asyncio
+    await asyncio.gather(
+        sync_shop_categories(shop_id=shop_id, categories=categories or []),
+        init_shop_units(shop_id=shop_id),
+        init_shop_ui_ids(shop_id=shop_id),
+        return_exceptions=True,
+    )
+
+
+async def upload_assets(files: list[UploadFile]):
     try:
         multipart_files = []
 
@@ -101,21 +139,21 @@ async def upload_assets(files:list[UploadFile]):
     return {}
 
 
-async def delete_assets(urls:list[str]):
+async def delete_assets(urls: list[str]):
     try:
         async with httpx.AsyncClient(timeout=90) as request:
-            url_tosend=f"{BASE_URL}/upload/assets"
-            prefix="?"
+            url_tosend = f"{BASE_URL}/upload/assets"
+            prefix = "?"
             for url in urls:
                 if "?" in url_tosend:
-                    prefix="&"
-                
-                url_tosend+=f"{prefix}urls={url}"
-            
+                    prefix = "&"
+
+                url_tosend += f"{prefix}urls={url}"
+
             ic(url_tosend)
 
-            response=await request.delete(url_tosend)
-            ic("product ui id => ",response)
+            response = await request.delete(url_tosend)
+            ic("product ui id => ", response)
             if response.status_code == 200:
                 data = response.json()
                 if data and "data" in data:
@@ -123,22 +161,5 @@ async def delete_assets(urls:list[str]):
 
             return False
     except Exception as e:
-        ic(f"Error fetching product ui id: {e}")
+        ic(f"Error deleting assets: {e}")
     return {}
-
-async def sync_shop_categories(shop_id: str, categories: list[str]) -> bool:
-    if not shop_id:
-        return False
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(
-                f"{BASE_URL}/shop-categories/{shop_id}",
-                json={"categories": categories or []}
-            )
-            ic(f"sync_shop_categories response => {response.status_code}")
-            return response.status_code == 200
-    except Exception as e:
-        ic(f"Error syncing shop categories via HTTP: {e}")
-    return False
-
-

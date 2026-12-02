@@ -37,6 +37,38 @@ def get_payment_config():
     key_secret = os.getenv("RAZORPAY_KEY_SECRET", "").strip('\"\'')
     return is_mock, key_id, key_secret
 
+
+def get_exempt_emails() -> set[str]:
+    """Reads comma-separated subscription-exempt email addresses dynamically from env."""
+    raw = os.getenv("SUBSCRIPTION_EXEMPT_EMAILS", "")
+    if not raw:
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        service_root = os.path.abspath(os.path.join(current_dir, "..", "..", ".."))
+        env_path = os.path.join(service_root, ".env")
+        if os.path.exists(env_path):
+            load_dotenv(env_path, override=False)
+            raw = os.getenv("SUBSCRIPTION_EXEMPT_EMAILS", "")
+    return {
+        e.strip().strip('"\'').lower()
+        for e in raw.split(",")
+        if e and e.strip().strip('"\'')
+    }
+
+
+def _to_utc(dt: Any) -> Optional[datetime]:
+    if not dt:
+        return None
+    if isinstance(dt, str):
+        try:
+            dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+        except Exception:
+            return None
+    if isinstance(dt, datetime):
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    return None
+
 PLANS_CATALOG = {
     "digital_store": {
         "id": "digital_store",
@@ -212,6 +244,90 @@ class SubscriptionService:
             "marketplace_policy": "No commission on retailer sales. Customers see the retailer's selling price; applicable delivery or payment-processing costs are handled separately according to the platform's payment and delivery terms."
         }
 
+    async def _resolve_owner_profile(
+        self,
+        shop_id: Optional[str],
+        owner_id: Optional[str],
+        shop_obj: Any = None,
+    ) -> tuple[Optional[str], datetime, bool]:
+        """Returns (owner_email, signup_anchor_utc, is_exempt)."""
+        now = datetime.now(timezone.utc)
+        owner_email: Optional[str] = None
+        signup_anchor: Optional[datetime] = None
+
+        # 1. Fastest authoritative lookup: AuthenticationServiceDb.users in MongoDB
+        if owner_id:
+            try:
+                from infras.read_db.main import MONGO_CLIENT
+                user_doc = await MONGO_CLIENT["AuthenticationServiceDb"]["users"].find_one(
+                    {"user_id": owner_id, "is_deleted": {"$ne": True}},
+                    {"email": 1, "created_at": 1, "_id": 0},
+                )
+                if user_doc:
+                    if user_doc.get("email"):
+                        owner_email = str(user_doc["email"]).strip().lower()
+                    if user_doc.get("created_at"):
+                        signup_anchor = _to_utc(user_doc["created_at"])
+            except Exception as e:
+                ic(f"Auth Mongo lookup note: {e}")
+
+            # 2. HTTP fallback to Auth service for email if not found in Mongo
+            if not owner_email:
+                try:
+                    from integrations.auth_service import get_user_by_id
+                    user_info = await get_user_by_id(owner_id)
+                    if user_info and user_info.get("email"):
+                        owner_email = str(user_info["email"]).strip().lower()
+                    if not signup_anchor and user_info and user_info.get("created_at"):
+                        signup_anchor = _to_utc(user_info["created_at"])
+                except Exception as e:
+                    ic(f"Auth HTTP lookup note: {e}")
+
+        # 3. Fallback contact email from Shop or Owner employee record
+        if not owner_email and shop_obj:
+            add_infos = getattr(shop_obj, "additional_infos", None) or {}
+            if isinstance(add_infos, dict):
+                emails = add_infos.get("emails") or []
+                if isinstance(emails, list) and emails:
+                    owner_email = str(emails[0]).strip().lower()
+            biz_infos = getattr(shop_obj, "business_infos", None) or {}
+            if not owner_email and isinstance(biz_infos, dict) and biz_infos.get("email"):
+                owner_email = str(biz_infos["email"]).strip().lower()
+
+        if not owner_email and shop_id:
+            try:
+                emp_stmt = select(Employees).where(
+                    Employees.shop_id == shop_id,
+                    Employees.role.in_(["OWNER", "ADMIN"]),
+                ).limit(1)
+                emp_obj = (await self.session.execute(emp_stmt)).scalar_one_or_none()
+                if emp_obj and isinstance(emp_obj.additional_infos, dict) and emp_obj.additional_infos.get("email"):
+                    owner_email = str(emp_obj.additional_infos["email"]).strip().lower()
+            except Exception:
+                pass
+
+        # 4. Anchor fallback: earliest shop created_at for owner -> this shop's created_at -> now
+        if not signup_anchor and owner_id:
+            try:
+                earliest_stmt = select(func.min(Shops.created_at)).where(
+                    Shops.user_id == owner_id,
+                    Shops.is_deleted.is_(False),
+                )
+                earliest_shop_dt = (await self.session.execute(earliest_stmt)).scalar_one_or_none()
+                signup_anchor = _to_utc(earliest_shop_dt)
+            except Exception:
+                pass
+
+        if not signup_anchor and shop_obj and getattr(shop_obj, "created_at", None):
+            signup_anchor = _to_utc(shop_obj.created_at)
+
+        if not signup_anchor:
+            signup_anchor = now
+
+        exempt_emails = get_exempt_emails()
+        is_exempt = bool(owner_email and owner_email in exempt_emails)
+        return owner_email, signup_anchor, is_exempt
+
     async def get_current_subscription(self, shop_id: str) -> Dict[str, Any]:
         stmt = select(ShopSubscriptions).where(ShopSubscriptions.shop_id == shop_id).order_by(desc(ShopSubscriptions.created_at)).limit(1)
         res = await self.session.execute(stmt)
@@ -280,62 +396,178 @@ class SubscriptionService:
 
         sub_env = (os.getenv("SUBSCRIPTION_ENVIRONMENT") or os.getenv("SHOP_EMP_ENVIRONMENT") or os.getenv("ENVIRONMENT") or "development").strip().lower()
         is_dev = sub_env in ("development", "dev")
-
         mock_expired = (os.getenv("MOCK_SUBSCRIPTION_EXPIRED", "false").lower() in ("true", "1", "yes")) or (os.getenv("MOCK_TRIAL_EXPIRED", "false").lower() in ("true", "1", "yes"))
-        if not sub:
-            default_trial_end = (now + timedelta(days=365 if is_dev else 14))
-            status = "expired" if (mock_expired and not is_dev) else ("active" if is_dev else "trial_available")
-            max_limit_val = 999999 if is_dev else 500
-            max_users_val = 999999 if is_dev else 2
-            max_locations_val = 999999 if is_dev else 1
-            max_digital_stores_val = 999999 if is_dev else 1
+
+        owner_email, signup_anchor, is_exempt = await self._resolve_owner_profile(
+            shop_id=shop_id,
+            owner_id=owner_id,
+            shop_obj=shop_obj,
+        )
+
+        # Development or explicitly exempt owner emails get unrestricted active access
+        if is_dev or (is_exempt and not mock_expired):
+            unlimited_limits = {
+                "max_locations": 999999,
+                "max_users": 999999,
+                "max_skus": 999999,
+                "max_digital_stores": 999999,
+                "is_verified_badge": True,
+            }
+            end_dt = (now + timedelta(days=365)).isoformat()
+            try:
+                from infras.read_db.main import MONGO_CLIENT
+                await MONGO_CLIENT["ShopEmpDb"]["ShopSubscriptionsCollection"].update_one(
+                    {"shop_id": shop_id},
+                    {
+                        "$set": {
+                            "shop_id": shop_id,
+                            "status": "active",
+                            "is_expired": False,
+                            "is_exempt": bool(is_exempt),
+                            "owner_email": owner_email,
+                            "plan_id": sub.plan_id if sub else "pro",
+                            "plan_name": (
+                                f"{sub.plan_name} (Exempt)" if (sub and is_exempt)
+                                else ("Pro Plan (Exempt)" if is_exempt else "Development Plan (Unlimited)")
+                            ),
+                            "limits": unlimited_limits,
+                            "current_period_end": end_dt,
+                            "trial_ends_at": end_dt,
+                        }
+                    },
+                    upsert=True,
+                )
+            except Exception as e:
+                ic(f"Error syncing exempt subscription to Mongo: {e}")
+
             return {
-                "has_subscription": True if is_dev else False,
-                "status": status,
-                "plan_id": "development_unlimited" if is_dev else "basic",
-                "plan_name": "Development Plan (Unlimited)" if is_dev else "Basic (Trial Available)",
-                "billing_cycle": "monthly",
-                "trial_days_remaining": 365 if is_dev else 14,
-                "trial_ends_at": default_trial_end.isoformat(),
+                "has_subscription": True,
+                "id": sub.id if sub else None,
+                "shop_id": shop_id,
+                "plan_id": sub.plan_id if sub else ("pro" if is_exempt else "development_unlimited"),
+                "plan_name": (
+                    f"{sub.plan_name} (Exempt)" if (sub and is_exempt)
+                    else ("Pro Plan (Exempt)" if is_exempt else "Development Plan (Unlimited)")
+                ),
+                "billing_cycle": sub.billing_cycle if sub else "monthly",
+                "status": "active",
+                "is_expired": False,
+                "is_exempt": bool(is_exempt),
+                "auto_renew": False,
+                "cancel_at_period_end": False,
+                "trial_days_remaining": 0,
+                "trial_started_at": signup_anchor.isoformat(),
+                "trial_ends_at": end_dt,
                 "current_period_start": now.isoformat(),
-                "current_period_end": default_trial_end.isoformat(),
-                "limits": {
-                    "max_locations": max_locations_val,
-                    "max_users": max_users_val,
-                    "max_skus": max_limit_val,
-                    "max_digital_stores": max_digital_stores_val,
-                    "is_verified_badge": True if is_dev else False
-                },
+                "current_period_end": end_dt,
+                "limits": unlimited_limits,
                 "usage": {
                     "current_users": active_users_count,
                     "current_locations": locations_count,
                     "current_skus": skus_count,
-                    "current_digital_stores": 1
+                    "current_digital_stores": 1,
                 },
-                "addons": []
+                "addons": sub.addons if sub else [],
             }
 
-        trial_days_left = 0
-        if sub.trial_ends_at:
-            trial_delta = sub.trial_ends_at - now
-            trial_days_left = max(0, trial_delta.days)
+        # Strict Production Subscription Evaluation (14-day trial anchored to signup date; expires without paid plan)
+        if not sub:
+            trial_end = signup_anchor + timedelta(days=14)
+            is_expired = bool(mock_expired or now > trial_end)
+            status = "expired" if is_expired else "trialing"
+            trial_days_left = 0 if is_expired else max(0, (trial_end - now).days)
+            limits_dict = {
+                "max_locations": 1,
+                "max_users": 2,
+                "max_skus": 500,
+                "max_digital_stores": 1,
+                "is_verified_badge": False,
+            }
+            try:
+                from infras.read_db.main import MONGO_CLIENT
+                await MONGO_CLIENT["ShopEmpDb"]["ShopSubscriptionsCollection"].update_one(
+                    {"shop_id": shop_id},
+                    {
+                        "$set": {
+                            "shop_id": shop_id,
+                            "status": status,
+                            "is_expired": is_expired,
+                            "is_exempt": False,
+                            "owner_email": owner_email,
+                            "plan_id": "basic",
+                            "plan_name": "Basic (14-Day Free Trial)",
+                            "limits": limits_dict,
+                            "trial_ends_at": trial_end.isoformat(),
+                            "current_period_end": trial_end.isoformat(),
+                        }
+                    },
+                    upsert=True,
+                )
+            except Exception as e:
+                ic(f"Error syncing anchor trial to Mongo: {e}")
+
+            return {
+                "has_subscription": not is_expired,
+                "shop_id": shop_id,
+                "plan_id": "basic",
+                "plan_name": "Basic (14-Day Free Trial)",
+                "billing_cycle": "monthly",
+                "status": status,
+                "is_expired": is_expired,
+                "is_exempt": False,
+                "auto_renew": False,
+                "cancel_at_period_end": False,
+                "trial_days_remaining": trial_days_left,
+                "trial_started_at": signup_anchor.isoformat(),
+                "trial_ends_at": trial_end.isoformat(),
+                "current_period_start": signup_anchor.isoformat(),
+                "current_period_end": trial_end.isoformat(),
+                "limits": limits_dict,
+                "usage": {
+                    "current_users": active_users_count,
+                    "current_locations": locations_count,
+                    "current_skus": skus_count,
+                    "current_digital_stores": 1,
+                },
+                "addons": [],
+            }
+
+        sub_trial_end = _to_utc(sub.trial_ends_at)
+        anchor_trial_end = signup_anchor + timedelta(days=14)
+        effective_trial_end = min(sub_trial_end, anchor_trial_end) if sub_trial_end else anchor_trial_end
+        period_end_utc = _to_utc(sub.current_period_end)
 
         is_expired = False
-        if mock_expired and not is_dev:
+        if mock_expired:
             is_expired = True
-        elif not is_dev:
-            if sub.status == "trialing" and sub.trial_ends_at and now > sub.trial_ends_at:
+        elif sub.status == "expired":
+            is_expired = True
+        elif sub.status == "trialing":
+            if now > effective_trial_end:
                 is_expired = True
-            elif sub.status == "active" and sub.current_period_end and now > sub.current_period_end:
+        elif sub.status == "active":
+            # Never auto-renew unpaid cycles; expire strictly after current_period_end
+            if not period_end_utc or now > period_end_utc:
                 is_expired = True
+        else:
+            is_expired = True
 
-        status = "expired" if is_expired else ("active" if is_dev else sub.status)
+        status = "expired" if is_expired else sub.status
+        trial_days_left = max(0, (effective_trial_end - now).days) if status == "trialing" else 0
+
+        if is_expired and sub.status != "expired":
+            try:
+                sub.status = "expired"
+                await self.session.commit()
+            except Exception as commit_err:
+                ic(f"Note updating expired status in PG: {commit_err}")
+
         limits_dict = {
-            "max_locations": 999999 if is_dev else sub.max_locations,
-            "max_users": 999999 if is_dev else sub.max_users,
-            "max_skus": 999999 if is_dev else sub.max_skus,
-            "max_digital_stores": 999999 if is_dev else sub.max_digital_stores,
-            "is_verified_badge": True if is_dev else sub.is_verified_badge
+            "max_locations": sub.max_locations,
+            "max_users": sub.max_users,
+            "max_skus": sub.max_skus,
+            "max_digital_stores": sub.max_digital_stores,
+            "is_verified_badge": sub.is_verified_badge,
         }
 
         # Sync to Mongo for fast cross-service queries
@@ -345,11 +577,16 @@ class SubscriptionService:
                 "shop_id": shop_id,
                 "status": status,
                 "is_expired": is_expired,
+                "is_exempt": False,
+                "owner_email": owner_email,
                 "plan_id": sub.plan_id,
                 "plan_name": sub.plan_name,
                 "limits": limits_dict,
-                "current_period_end": sub.current_period_end.isoformat() if sub.current_period_end else None,
-                "trial_ends_at": sub.trial_ends_at.isoformat() if sub.trial_ends_at else None
+                "current_period_end": (
+                    effective_trial_end.isoformat() if status == "trialing" or (sub.status == "trialing" and is_expired)
+                    else (period_end_utc.isoformat() if period_end_utc else None)
+                ),
+                "trial_ends_at": effective_trial_end.isoformat() if effective_trial_end else None,
             }
             await MONGO_CLIENT["ShopEmpDb"]["ShopSubscriptionsCollection"].update_one(
                 {"shop_id": shop_id},
@@ -360,18 +597,24 @@ class SubscriptionService:
             ic(f"Error syncing subscription to Mongo: {e}")
 
         return {
-            "has_subscription": True,
+            "has_subscription": not is_expired,
             "id": sub.id,
             "shop_id": sub.shop_id,
             "plan_id": sub.plan_id,
             "plan_name": sub.plan_name,
             "billing_cycle": sub.billing_cycle,
             "status": status,
-            "trial_days_remaining": trial_days_left if status == "trialing" else 0,
-            "trial_started_at": sub.trial_started_at.isoformat() if sub.trial_started_at else None,
-            "trial_ends_at": sub.trial_ends_at.isoformat() if sub.trial_ends_at else None,
+            "is_expired": is_expired,
+            "is_exempt": False,
+            "auto_renew": False,
+            "trial_days_remaining": trial_days_left,
+            "trial_started_at": (_to_utc(sub.trial_started_at) or signup_anchor).isoformat(),
+            "trial_ends_at": effective_trial_end.isoformat() if effective_trial_end else None,
             "current_period_start": sub.current_period_start.isoformat() if sub.current_period_start else None,
-            "current_period_end": sub.current_period_end.isoformat() if sub.current_period_end else None,
+            "current_period_end": (
+                effective_trial_end.isoformat() if status == "trialing" or (sub.status == "trialing" and is_expired)
+                else (period_end_utc.isoformat() if period_end_utc else None)
+            ),
             "cancel_at_period_end": sub.cancel_at_period_end,
             "base_price": sub.base_price,
             "total_price": sub.total_price,
@@ -388,19 +631,41 @@ class SubscriptionService:
     async def start_trial(self, data: StartTrialSchema, user_id: str) -> Dict[str, Any]:
         plan_info = PLANS_CATALOG.get(data.plan_id, PLANS_CATALOG["basic"])
         now = datetime.now(timezone.utc)
-        trial_end = now + timedelta(days=14)
+
+        shop_obj = (await self.session.execute(select(Shops).where(Shops.id == data.shop_id))).scalar_one_or_none()
+        owner_id = shop_obj.user_id if shop_obj else user_id
+        _, signup_anchor, is_exempt = await self._resolve_owner_profile(
+            shop_id=data.shop_id,
+            owner_id=owner_id,
+            shop_obj=shop_obj,
+        )
+
+        sub_env = (os.getenv("SUBSCRIPTION_ENVIRONMENT") or os.getenv("SHOP_EMP_ENVIRONMENT") or os.getenv("ENVIRONMENT") or "development").strip().lower()
+        is_dev = sub_env in ("development", "dev")
+        trial_end = signup_anchor + timedelta(days=14)
+
+        if not is_dev and not is_exempt and now > trial_end:
+            raise HTTPException(
+                status_code=403,
+                detail="Your 14-day free trial period after signup has ended. Please select and pay for a plan to continue."
+            )
 
         stmt = select(ShopSubscriptions).where(ShopSubscriptions.shop_id == data.shop_id).limit(1)
         res = await self.session.execute(stmt)
         existing = res.scalar_one_or_none()
 
         if existing:
+            if not is_dev and not is_exempt and existing.status in ("expired", "active"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Free trial is only available once per account within 14 days of signup."
+                )
             existing.plan_id = plan_info["id"]
             existing.plan_name = plan_info["name"]
             existing.status = "trialing"
-            existing.trial_started_at = now
+            existing.trial_started_at = signup_anchor
             existing.trial_ends_at = trial_end
-            existing.current_period_start = now
+            existing.current_period_start = signup_anchor
             existing.current_period_end = trial_end
             existing.max_locations = plan_info["limits"]["max_locations"]
             existing.max_users = plan_info["limits"]["max_users"]
@@ -408,19 +673,18 @@ class SubscriptionService:
             existing.max_digital_stores = plan_info["limits"]["max_digital_stores"]
             await self.session.commit()
             await self.session.refresh(existing)
-            sub = existing
         else:
             sub = ShopSubscriptions(
                 id=str(uuid.uuid4()),
                 shop_id=data.shop_id,
-                user_id=user_id,
+                user_id=owner_id,
                 plan_id=plan_info["id"],
                 plan_name=plan_info["name"],
                 billing_cycle="monthly",
                 status="trialing",
-                trial_started_at=now,
+                trial_started_at=signup_anchor,
                 trial_ends_at=trial_end,
-                current_period_start=now,
+                current_period_start=signup_anchor,
                 current_period_end=trial_end,
                 base_price=0.0,
                 total_price=0.0,
@@ -673,7 +937,12 @@ class SubscriptionService:
             if target_tier > cur_tier and data.billing_cycle == sub.billing_cycle:
                 period_end = sub.current_period_end
 
-        base_price = plan["annual_price"] if data.billing_cycle == "annual" else plan["monthly_price"]
+        if data.billing_cycle in ("biennial", "2year"):
+            base_price = 7000.0 if data.plan_id == "basic" else (plan.get("biennial_price") or plan["annual_price"] * 2)
+        elif data.billing_cycle == "annual":
+            base_price = plan["annual_price"]
+        else:
+            base_price = plan["monthly_price"]
         total_price = tx.amount if tx else base_price
 
         if sub:

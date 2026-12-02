@@ -148,20 +148,27 @@ class ShopService(BaseServiceModel):
 
     async def create(self, data:CreateShopSchema, user_id:str)-> dict | None:
         mock_expired = os.getenv("MOCK_SUBSCRIPTION_EXPIRED", "false").lower() in ("true", "1", "yes")
-        if mock_expired:
+
+        from infras.primary_db.models.shop_model import Shops
+        from infras.primary_db.models.subscription_model import ShopSubscriptions
+        from infras.primary_db.services.subscription_service import SubscriptionService, _to_utc
+        from datetime import datetime, timedelta, timezone
+
+        sub_svc = SubscriptionService(session=self.session)
+        _, signup_anchor, is_exempt = await sub_svc._resolve_owner_profile(shop_id=None, owner_id=user_id)
+
+        if mock_expired and not is_exempt:
             raise HTTPException(
                 status_code=403,
                 detail="Subscription has expired. Creating new business locations is disabled until subscription is renewed."
             )
 
-        from infras.primary_db.models.shop_model import Shops
-        from infras.primary_db.models.subscription_model import ShopSubscriptions
-
         # Check subscription environment: in development, creation is unlimited
         sub_env = (os.getenv("SUBSCRIPTION_ENVIRONMENT") or os.getenv("SHOP_EMP_ENVIRONMENT") or os.getenv("ENVIRONMENT") or "development").strip().lower()
         is_dev = sub_env in ("development", "dev")
+        now_utc = datetime.now(timezone.utc)
 
-        if not is_dev:
+        if not is_dev and not is_exempt:
             # Count existing shops owned by this user (excluding soft-deleted)
             existing_shops_stmt = select(func.count(Shops.id)).where(
                 Shops.user_id == user_id,
@@ -176,12 +183,22 @@ class ShopService(BaseServiceModel):
             ).order_by(desc(ShopSubscriptions.created_at)).limit(1)
             user_sub = (await self.session.execute(sub_stmt)).scalar_one_or_none()
             if user_sub:
-                if user_sub.status == "expired":
+                sub_expired = (
+                    user_sub.status == "expired"
+                    or (user_sub.status == "trialing" and _to_utc(user_sub.trial_ends_at) and now_utc > _to_utc(user_sub.trial_ends_at))
+                    or (user_sub.status == "active" and _to_utc(user_sub.current_period_end) and now_utc > _to_utc(user_sub.current_period_end))
+                )
+                if sub_expired:
                     raise HTTPException(
                         status_code=403,
                         detail="Subscription has expired. Creating new business locations is disabled until subscription is renewed."
                     )
                 max_locations = user_sub.max_locations
+            elif now_utc > (signup_anchor + timedelta(days=14)):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Your 14-day free trial after signup has expired. Please subscribe to a plan to continue."
+                )
 
             if existing_count >= max_locations:
                 raise HTTPException(
@@ -288,27 +305,28 @@ class ShopService(BaseServiceModel):
                 from infras.primary_db.models.subscription_model import ShopSubscriptions
                 from datetime import datetime, timedelta, timezone
                 
-                now_utc = datetime.now(timezone.utc)
-                trial_end = now_utc + timedelta(days=14)
+                trial_end = signup_anchor + timedelta(days=14)
+                init_status = "active" if (is_dev or is_exempt) else ("expired" if now_utc > trial_end else "trialing")
                 
                 new_sub = ShopSubscriptions(
                     id=generate_uuid(),
                     shop_id=shop_id,
-                    plan_id="basic",
-                    plan_name="Basic",
+                    user_id=user_id,
+                    plan_id="pro" if is_exempt else "basic",
+                    plan_name="Pro Plan (Exempt)" if is_exempt else "Basic",
                     billing_cycle="monthly",
-                    status="trialing",
-                    trial_started_at=now_utc,
+                    status=init_status,
+                    trial_started_at=signup_anchor,
                     trial_ends_at=trial_end,
-                    current_period_start=now_utc,
+                    current_period_start=signup_anchor,
                     current_period_end=trial_end,
-                    max_locations=1,
-                    max_users=2,
-                    max_skus=500,
-                    max_digital_stores=1,
-                    is_verified_badge=False,
-                    base_price=999.0,
-                    total_price=999.0,
+                    max_locations=999999 if (is_dev or is_exempt) else 1,
+                    max_users=999999 if (is_dev or is_exempt) else 2,
+                    max_skus=999999 if (is_dev or is_exempt) else 500,
+                    max_digital_stores=999999 if (is_dev or is_exempt) else 1,
+                    is_verified_badge=bool(is_dev or is_exempt),
+                    base_price=0.0,
+                    total_price=0.0,
                     addons=[]
                 )
                 self.session.add(new_sub)
@@ -391,11 +409,10 @@ class ShopService(BaseServiceModel):
                 ic(f"Failed to publish shop created event: {msg_err}")
 
             try:
-                import asyncio
-                from integrations.utility_service import sync_shop_categories
-                asyncio.create_task(sync_shop_categories(shop_id=shop_id, categories=res_dict.get("categories") or []))
+                from integrations.utility_service import init_shop_defaults_http
+                await init_shop_defaults_http(shop_id=shop_id, categories=res_dict.get("categories") or [])
             except Exception as sync_http_err:
-                ic(f"Failed to trigger direct sync_shop_categories on create: {sync_http_err}")
+                ic(f"Failed to trigger direct init_shop_defaults_http on create: {sync_http_err}")
 
             return res_dict
         return res

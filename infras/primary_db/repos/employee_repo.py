@@ -199,8 +199,24 @@ class EmployeeRepo(BaseRepoModel):
 
     async def getby_shopid(self,data:GetEmployeeByShopIdSchema)-> List[dict] | list:
         from datetime import datetime
-        cursor=(data.offset-1)*data.limit
+        offset_val = data.offset if (data.offset is not None and data.offset > 0) else 1
+        cursor = (offset_val - 1) * (data.limit or 10)
 
+        conds = self._build_shopid_conds(data)
+
+        employee_stmt=(
+            select(*self.select_cols)
+            .where(and_(*conds))
+            .order_by(Employees.created_at.desc(), Employees.id.asc())
+            .limit(limit=data.limit)
+            .offset(offset=cursor)
+        )
+
+        employees=(await self.session.execute(employee_stmt)).mappings().all()
+        return [_map_employee(e) for e in employees]
+
+    def _build_shopid_conds(self, data: GetEmployeeByShopIdSchema) -> list:
+        from datetime import datetime
         conds = [Employees.shop_id==data.shop_id]
         if getattr(data, 'query', None):
             search_term=f"%{data.query}%"
@@ -230,17 +246,12 @@ class EmployeeRepo(BaseRepoModel):
                 conds.append(Employees.created_at <= to_dt)
             except Exception:
                 pass
+        return conds
 
-        employee_stmt=(
-            select(*self.select_cols)
-            .where(and_(*conds))
-            .order_by(Employees.created_at.desc())
-            .limit(limit=data.limit)
-            .offset(offset=cursor)
-        )
-
-        employees=(await self.session.execute(employee_stmt)).mappings().all()
-        return [_map_employee(e) for e in employees]
+    async def count_by_shopid(self, data: GetEmployeeByShopIdSchema) -> int:
+        conds = self._build_shopid_conds(data)
+        stmt = select(func.count(Employees.id)).where(and_(*conds))
+        return int((await self.session.execute(stmt)).scalar_one() or 0)
     
     async def verify_employee(self,data:VerifyEmployeeSchema) -> dict | None:
         conditions = []

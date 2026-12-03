@@ -417,14 +417,44 @@ class EmployeeService(BaseServiceModel):
         failed_count = 0
         deleted_ids = []
         failed_items = []
-        
+
+        from infras.read_db.services.employee_service import ReadDbEmployeeService
+        from core.permissions.role_checker import invalidate_user_role_cache
+
         for emp_id in ids:
             try:
-                del_schema = DeleteEmployeeSchema(id=emp_id, shop_id=shop_id)
-                res = await self.delete(data=del_schema)
-                if res:
+                stmt = (
+                    delete(Employees)
+                    .where(
+                        Employees.shop_id == shop_id,
+                        or_(Employees.id == emp_id, Employees.ui_id == emp_id)
+                    )
+                    .returning(Employees.id, Employees.name, Employees.user_id)
+                )
+                pg_deleted = (await self.session.execute(stmt)).mappings().one_or_none()
+
+                mongo_deleted = False
+                try:
+                    match_ids = list({emp_id} | ({pg_deleted["id"]} if pg_deleted else set()))
+                    read_emp_service = ReadDbEmployeeService(
+                        payload=None,
+                        conditions={
+                            "$or": [
+                                {"employee_id": {"$in": match_ids}},
+                                {"id": {"$in": match_ids}},
+                            ],
+                            "shop_id": shop_id,
+                        }
+                    )
+                    mongo_deleted = await read_emp_service.delete()
+                except Exception as me:
+                    ic(f"Failed to sync employee bulk deletion to MongoDB: {me}")
+
+                if pg_deleted or mongo_deleted:
                     deleted_count += 1
                     deleted_ids.append(emp_id)
+                    if pg_deleted and pg_deleted.get("user_id"):
+                        invalidate_user_role_cache(user_id=pg_deleted["user_id"], shop_id=shop_id)
                 else:
                     failed_count += 1
                     failed_items.append({"id": emp_id, "name": emp_id, "reason": "Employee not found"})
@@ -433,16 +463,23 @@ class EmployeeService(BaseServiceModel):
                 failed_items.append({"id": emp_id, "name": emp_id, "reason": str(e)})
 
         try:
-            await _send_activity_log(
-                shop_id=shop_id,
-                action="BULK_DELETED",
-                entity_id="bulk",
-                entity_name="Employees",
-                description=f"Bulk deleted {deleted_count} employee(s)",
-                changes=[]
-            )
-        except Exception:
-            pass
+            await self.session.commit()
+        except Exception as commit_err:
+            ic(f"Failed to commit employee bulk delete: {commit_err}")
+
+        if deleted_count > 0:
+            invalidate_user_role_cache(shop_id=shop_id)
+            try:
+                await _send_activity_log(
+                    shop_id=shop_id,
+                    action="DELETED",
+                    entity_id="BULK_DELETE",
+                    entity_name=f"{deleted_count} Employees",
+                    description=f"{deleted_count} Employees deleted",
+                    changes=[]
+                )
+            except Exception as log_err:
+                ic(f"Failed to send employee bulk deletion log: {log_err}")
 
         return {
             "total": len(ids),
@@ -519,19 +556,25 @@ class EmployeeService(BaseServiceModel):
     
 
     async def getby_shopid(self,data:GetEmployeeByShopIdSchema)-> dict:
+        total_count = None
         try:
             from infras.read_db.services.employee_service import ReadDbEmployeeService
             read_service = ReadDbEmployeeService(payload=None, conditions={})
             if data.query:
-                res = await read_service.get(query=data.query, limit=data.limit, offset=data.offset)
+                res = await read_service.get(query=data.query, limit=data.limit, offset=data.offset, shop_id=data.shop_id)
+                if res is not None:
+                    total_count = await read_service.count_search(query=data.query, shop_id=data.shop_id)
             else:
                 res = await read_service.getby_queries(queries={"shop_id": data.shop_id}, limit=data.limit, offset=data.offset)
+                if res is not None:
+                    total_count = await read_service.count_by_queries(queries={"shop_id": data.shop_id})
         except Exception as e:
             ic(f"Failed to fetch employees from MongoDB: {e}")
             res = None
         
         if not res:
             res=await self.employee_repo_obj.getby_shopid(data=data)
+            total_count = await self.employee_repo_obj.count_by_shopid(data=data)
 
         if res and isinstance(res, list):
             for item in res:
@@ -542,10 +585,14 @@ class EmployeeService(BaseServiceModel):
             overall_values = await self.employee_repo_obj.get_overall_values(data=data)
             return {
                 "overall_datas": overall_values,
-                "datas": res
+                "datas": res,
+                "total_count": total_count if total_count is not None else (overall_values.get("total_employees", 0) if overall_values else 0),
             }
             
-        return {"datas": res}
+        return {
+            "datas": res,
+            "total_count": total_count if total_count is not None else 0,
+        }
     
 
     async def verify_employee(self,data:VerifyEmployeeSchema)->dict:

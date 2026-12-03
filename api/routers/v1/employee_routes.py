@@ -116,6 +116,7 @@ async def resend_verify_token(request: Request, session: PG_ASYNC_SESSION, data:
 from pydantic import BaseModel
 class BulkDeleteEmployeeSchema(BaseModel):
     ids: List[str]
+    shop_id: Optional[str] = None
 
 @router.delete('/{shop_id}/{id}')
 async def delete(

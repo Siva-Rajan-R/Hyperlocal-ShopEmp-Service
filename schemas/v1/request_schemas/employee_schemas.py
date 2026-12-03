@@ -70,13 +70,14 @@ class GetEmployeeByIdSchema(BaseModel):
 class GetEmployeeByShopIdSchema(BaseModel):
     shop_id:str
     query:Optional[str]=Field(default="",alias="q")
-    limit:Optional[int]=Field(default=10,le=100)
+    limit:Optional[int]=Field(default=10,le=500)
     offset:Optional[int]=1
     timezone:Optional[TimeZoneEnum]=TimeZoneEnum.Asia_Kolkata
     from_date:Optional[str]=None
     to_date:Optional[str]=None
     role:Optional[str]=None
     department:Optional[str]=None
+    include_meta:Optional[bool]=False
 
     model_config={
         "populate_by_name":True

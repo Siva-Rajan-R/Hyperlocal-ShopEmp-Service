@@ -71,6 +71,9 @@ class ReadDbBaseRepo:
         results = await cursor.to_list()
         return results
         
+    async def count(self, queries: dict) -> int:
+        return int(await self.collection.count_documents(queries))
+
     async def get_one(self,queries:dict):
         cursor=(await self.collection.find_one(queries,{'_id':0}))
 

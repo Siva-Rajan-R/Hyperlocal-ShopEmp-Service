@@ -15,7 +15,7 @@ ROLE_PERMISSIONS = {
         "create_product", "update_product", "delete_product",
         "create_purchase", "update_purchase", "delete_purchase",
         "create_customer", "update_customer", "delete_customer",
-        "create_stock_adj", "update_stock_adj",
+        "create_stock_adj", "update_stock_adj", "delete_stock_adj",
         "create_order", "update_order", "delete_order"
     },
     "SUPER_ADMIN": {
@@ -25,7 +25,7 @@ ROLE_PERMISSIONS = {
         "create_product", "update_product", "delete_product",
         "create_purchase", "update_purchase", "delete_purchase",
         "create_customer", "update_customer", "delete_customer",
-        "create_stock_adj", "update_stock_adj",
+        "create_stock_adj", "update_stock_adj", "delete_stock_adj",
         "create_order", "update_order", "delete_order"
     },
     "ADMIN": {
@@ -100,18 +100,33 @@ def require_permission(action: str):
         request: Request,
         session: AsyncSession = Depends(get_pg_async_session)
     ):
+        import base64
         import json
+
         x_user_infos = request.headers.get("X-User-Infos")
         user_id = None
-        token_role = None
 
         if x_user_infos:
             try:
                 user_data = json.loads(x_user_infos)
-                user_id = user_data.get("user_id")
-                token_role = user_data.get("role")
-            except Exception as e:
+                user_id = user_data.get("user_id") or user_data.get("id")
+            except Exception:
                 pass
+
+        if not user_id:
+            user_id = request.headers.get("x-user-id")
+
+        if not user_id:
+            auth_header = request.headers.get("Authorization")
+            if auth_header and auth_header.startswith("Bearer "):
+                try:
+                    token_parts = auth_header.split(" ", 1)[1].strip().split(".")
+                    if len(token_parts) == 3:
+                        padded = token_parts[1] + "=" * ((4 - len(token_parts[1]) % 4) % 4)
+                        payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+                        user_id = payload.get("user_id") or payload.get("sub")
+                except Exception:
+                    pass
 
         # Resolve shop_id
         shop_id = request.headers.get("X-Shop-Id")
@@ -132,9 +147,8 @@ def require_permission(action: str):
         if not shop_id:
             raise HTTPException(status_code=400, detail="Shop identification (X-Shop-Id or query/path param) is required")
 
-        role = token_role
-        if not role:
-            role = await get_user_role(user_id=user_id, shop_id=shop_id, session=session)
+        # Always verify actual role for the target shop_id from DB/cache
+        role = await get_user_role(user_id=user_id, shop_id=shop_id, session=session)
         
         if not role:
             raise HTTPException(status_code=403, detail="Access denied: Not an authorized employee/owner of this shop")

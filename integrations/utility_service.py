@@ -1,6 +1,6 @@
 import httpx
 from icecream import ic
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from fastapi import UploadFile
 import os
 from dotenv import load_dotenv
@@ -109,7 +109,7 @@ async def init_shop_defaults_http(shop_id: str, categories: list[str]) -> None:
     )
 
 
-async def upload_assets(files: list[UploadFile]):
+async def upload_assets(files: list[UploadFile], forward_headers: Optional[Dict[str, str]] = None):
     try:
         multipart_files = []
 
@@ -131,6 +131,7 @@ async def upload_assets(files: list[UploadFile]):
             response = await client.post(
                 f"{BASE_URL}/upload/assets",
                 files=multipart_files,
+                headers=forward_headers or {},
             )
         ic(response.text)
         return response.json()
@@ -143,16 +144,9 @@ async def delete_assets(urls: list[str]):
     try:
         async with httpx.AsyncClient(timeout=90) as request:
             url_tosend = f"{BASE_URL}/upload/assets"
-            prefix = "?"
-            for url in urls:
-                if "?" in url_tosend:
-                    prefix = "&"
+            ic(url_tosend, urls)
 
-                url_tosend += f"{prefix}urls={url}"
-
-            ic(url_tosend)
-
-            response = await request.delete(url_tosend)
+            response = await request.delete(url_tosend, params=[("urls", u) for u in urls])
             ic("product ui id => ", response)
             if response.status_code == 200:
                 data = response.json()

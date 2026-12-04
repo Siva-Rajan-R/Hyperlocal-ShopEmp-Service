@@ -1,4 +1,4 @@
-from fastapi import APIRouter,Depends,Query,Header,File,UploadFile,Form,Request
+from fastapi import APIRouter,Depends,Query,Header,File,UploadFile,Form,Request,HTTPException
 from infras.primary_db.main import get_pg_async_session,AsyncSession
 from ...handlers.shop import (
     HandleShopRequest,CreateShopSchema,UpdateShopSchema,DeleteShopSchema,TimeZoneEnum,Optional,
@@ -131,7 +131,7 @@ async def complete_initial_stock_import(
 
 
 @router.post('/upload/images')
-async def upload_images(session:PG_ASYNC_SESSION,data:Annotated[UploadImagesSchema,Depends(UploadImagesSchema.as_form)],files:List[UploadFile]=File(...)):
+async def upload_images(request: Request, session:PG_ASYNC_SESSION,data:Annotated[UploadImagesSchema,Depends(UploadImagesSchema.as_form)],files:List[UploadFile]=File(...)):
     from infras.primary_db.models.shop_model import Shops
     from sqlalchemy import select
 
@@ -146,12 +146,22 @@ async def upload_images(session:PG_ASYNC_SESSION,data:Annotated[UploadImagesSche
         elif data.image_type == "banner" and shop_obj.banner_url:
             old_url = shop_obj.banner_url
 
-    # 2. Upload new asset
-    res = await upload_assets(files=files)
+    # 2. Upload new asset (forwarding gateway base URL headers so asset URLs are public)
+    forward_headers = {}
+    for h_name in ("x-backend-base-url", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-prefix"):
+        h_val = request.headers.get(h_name)
+        if h_val:
+            forward_headers[h_name] = h_val
+    res = await upload_assets(files=files, forward_headers=forward_headers)
     ic(res, data.shop_id, data.image_type)
     
     url = res.get("data", [None])[0] if isinstance(res, dict) else (res[0] if isinstance(res, list) and res else None)
     ic(url)
+    if not url:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to upload shop image to storage"
+        )
 
     # 3. If previous image existed and new upload succeeded, delete old asset from storage
     if old_url and url and old_url != url:

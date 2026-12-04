@@ -152,15 +152,22 @@ async def upload_images(request: Request, session:PG_ASYNC_SESSION,data:Annotate
         h_val = request.headers.get(h_name)
         if h_val:
             forward_headers[h_name] = h_val
-    res = await upload_assets(files=files, forward_headers=forward_headers)
+    try:
+        res = await upload_assets(files=files, forward_headers=forward_headers)
+    except TypeError:
+        res = await upload_assets(files=files)
     ic(res, data.shop_id, data.image_type)
     
-    url = res.get("data", [None])[0] if isinstance(res, dict) else (res[0] if isinstance(res, list) and res else None)
+    data_list = res.get("data") if isinstance(res, dict) else res
+    url = data_list[0] if isinstance(data_list, list) and len(data_list) > 0 else None
     ic(url)
     if not url:
+        err_detail = res.get("error") if isinstance(res, dict) else None
+        if not err_detail and isinstance(res, dict) and isinstance(res.get("detail"), dict):
+            err_detail = res["detail"].get("description") or res["detail"].get("msg")
         raise HTTPException(
             status_code=500,
-            detail="Failed to upload shop image to storage"
+            detail=err_detail or "Failed to upload shop image to storage"
         )
 
     # 3. If previous image existed and new upload succeeded, delete old asset from storage
